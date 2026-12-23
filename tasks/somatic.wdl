@@ -1,40 +1,6 @@
 version 1.2
 
-task FixBed {
-    input {
-        File bed
-        Directory ref_dir
-        String fasta
-    }
-
-    command <<<
-        set -euo pipefail
-        awk 'BEGIN {FS=OFS="\t"}
-            NR==FNR {contigs[$1]=1; next}
-            /^#|^track |^browser |^[[:space:]]*$/ {next}
-            {
-                chrom=$1
-                if (!(chrom in contigs)) {
-                    sub(/^chr/, "", chrom)
-                    if (chrom=="M") chrom="MT"
-                    if (!(chrom in contigs)) chrom=(chrom=="MT" ? "chrM" : "chr" chrom)
-                }
-                if (!(chrom in contigs) || NF<3 || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ || $3<$2) {
-                    print "Invalid BED interval: " $0 > "/dev/stderr"; exit 1
-                }
-                $1=chrom; if ($3==$2) $3++; print
-            }' "~{ref_dir}/~{fasta}.fai" "~{bed}" > fixed.bed
-        test -s fixed.bed
-    >>>
-
-    output {
-        File fixed_bed = "fixed.bed"
-    }
-
-    requirements {
-        container: "schemabio/mapping:v1.1.0"
-    }
-}
+import "types.wdl"
 
 task QCReport {
     input {
@@ -46,9 +12,11 @@ task QCReport {
         File sry_result
         Int sry_cutoff
         File stats
+        TaskRuntime runtime_cfg
     }
 
     command <<<
+        set -euo pipefail
         python3 - "~{prefix}" "~{fastp_stats}" "~{xamdst_json}" "~{gatk_metric}" "~{hs_metric}" "~{sry_result}" ~{sry_cutoff} "~{stats}" <<'PY'
         import csv
         import json
@@ -108,6 +76,8 @@ task QCReport {
     }
 
     requirements {
-        container: "python:3.12-slim"
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
     }
 }

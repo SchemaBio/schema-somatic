@@ -37,8 +37,8 @@ workflow PreBam {
                 prefix = prefix,
                 read_1 = Fastp.clean_read_1,
                 read_2 = Fastp.clean_read_2,
-                read_structure_1 = select_first([umi_struct_1]),
-                read_structure_2 = select_first([umi_struct_2])
+                read_structure_1 = select_first([umi_struct_1, "+T"]),
+                read_structure_2 = select_first([umi_struct_2, "+T"])
         }
 
         call SAMTOOLS.SamToFastq as SamToFastq {

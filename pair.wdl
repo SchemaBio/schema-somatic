@@ -211,6 +211,13 @@ workflow PairCancer {
             catalog = chemo_catalog
     }
 
+    call SOMATIC.PairQCReport {
+        input:
+            prefix = prefix,
+            tumor_qc = PreprocessQCTumor.qc_report,
+            normal_qc = PreprocessQCNormal.qc_report
+    }
+
     output {
         File chemotherapy_report = ChemotherapySites.report
         File msi_score = Msi.score
@@ -225,7 +232,7 @@ workflow PairCancer {
         File normal_bai = PreprocessBamNormal.bai
         File normal_qc = PreprocessQCNormal.qc_report
         File normal_xamdst = PreprocessQCNormal.xamdst_report
-        File pair_qc = write_json(object {tumor: read_json(tumor_qc), normal: read_json(normal_qc)})
+        File pair_qc = PairQCReport.pair_qc
         File cnv_reference = Reference.reference_cnn
         File filtered_vcf = SomaticCalls.filtered_vcf
         File filtered_index = SomaticCalls.filtered_index

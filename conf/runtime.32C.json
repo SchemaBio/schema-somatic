@@ -1,0 +1,218 @@
+{
+    "somatic": {
+        "container": "schemabio/somatic:latest",
+        "cpu": 2,
+        "memory": "4 GiB",
+        "__comment__": "通用兜底（FixBed/TargetBed/QCReport/MTReport/MEIReport/STRReport/ROHReport/UPD/CNVGene/CNVRegion 等单线程脚本）"
+    },
+    "somaticLight": {
+        "container": "schemabio/somatic:latest",
+        "cpu": 1,
+        "memory": "2 GiB",
+        "__comment__": "超轻量任务兜底（ValidateBaseline*/PrepareCNVReference/UpdateCNVKitReference/InferVcfSex 等）"
+    },
+    "QCReport": {
+        "container": "python:3.12-slim",
+        "cpu": 1,
+        "memory": "2 GiB",
+        "__comment__": "PreQC 汇总脚本当前为内联 Python，暂使用 python:3.12-slim；后续迁入 schemabio/somatic 镜像后可移除或切换"
+    },
+    "CreateMitoBed": {
+        "container": "schemabio/somatic:latest",
+        "cpu": 1,
+        "memory": "1 GiB"
+    },
+    "FingerPrint": {
+        "container": "schemabio/somatic:latest",
+        "cpu": 4,
+        "memory": "4 GiB",
+        "__comment__": "仅检测 24 个 Pengelly SNP，bcftools mpileup 使用 --threads"
+    },
+    "SplitVcf": {
+        "container": "schemabio/somatic:latest",
+        "cpu": 2,
+        "memory": "4 GiB",
+        "__comment__": "按染色体串行 bcftools view/index 拆分"
+    },
+    "UniversalMergeVcfs": {
+        "container": "schemabio/somatic:latest",
+        "cpu": 2,
+        "memory": "8 GiB",
+        "__comment__": "当前 WDL 中 bcftools view/concat 未启用 --threads，属流式单线程合并，无需高核数与大内存"
+    },
+    "SNPInDelReport": {
+        "container": "schemabio/somatic:latest",
+        "cpu": 2,
+        "memory": "16 GiB",
+        "__comment__": "vep_report.py 需解析完整注释 VCF 及 GenCC/转录本库，家系或外部大 VCF 需预留较高内存"
+    },
+    "InitializeVcf": {
+        "container": "schemabio/somatic:latest",
+        "cpu": 4,
+        "memory": "8 GiB",
+        "__comment__": "VCF2Anno 预处理（bcftools norm/sort，WDL 中上限为 4 线程）"
+    },
+    "IndexAnnotatedVcf": {
+        "container": "schemabio/somatic:latest",
+        "cpu": 2,
+        "memory": "8 GiB",
+        "__comment__": "VCF2Anno 校验并排序完整注释 VCF，内存需求高于 somaticLight"
+    },
+    "Fastp": {
+        "container": "schemabio/mapping:latest",
+        "cpu": 16,
+        "memory": "16 GiB",
+        "__comment__": "fastp 最大推荐线程数为 16；16 GiB 内存可在 32C/64G 服务器上支持 Trio/Baseline 2 样本并发"
+    },
+    "BwaAlign": {
+        "container": "schemabio/mapping:latest",
+        "cpu": 28,
+        "memory": "32 GiB",
+        "__comment__": "bwa/minibwa 最大推荐线程数为 32；下游管道含 samtools sort -@ 4，28+4=32 核；启用 minibwa 时建议内存不少于 32 GiB"
+    },
+    "FastDup": {
+        "container": "schemabio/mapping:latest",
+        "cpu": 28,
+        "memory": "32 GiB",
+        "__comment__": "无下游管道，留 4 核余量给系统 IO 及并行轻任务"
+    },
+    "Xamdst": {
+        "container": "schemabio/mapping:latest",
+        "cpu": 8,
+        "memory": "8 GiB"
+    },
+    "MtXamdst": {
+        "container": "schemabio/mapping:latest",
+        "cpu": 4,
+        "memory": "4 GiB",
+        "__comment__": "仅统计 16.5 kb 线粒体区间，避免回退占用全量 Xamdst 资源"
+    },
+    "SamtoolsSexCheck": {
+        "container": "schemabio/mapping:latest",
+        "cpu": 1,
+        "memory": "2 GiB",
+        "__comment__": "仅对 Y 染色体 827 bp SRY 区间做单线程索引查询，毫秒级完成"
+    },
+    "GATK": {
+        "container": "schemabio/gatk:latest",
+        "cpu": 4,
+        "memory": "8 GiB"
+    },
+    "MitochondrialMutect2": {
+        "container": "schemabio/gatk:latest",
+        "cpu": 4,
+        "memory": "12 GiB",
+        "__comment__": "Mutect2 默认使用 4 个 PairHMM 线程，线粒体高深度测序预留 12 GiB 内存"
+    },
+    "LeftAlignAndTrimVariants": {
+        "container": "schemabio/gatk:latest",
+        "cpu": 2,
+        "memory": "8 GiB",
+        "__comment__": "LeftAlignAndTrimVariants 与 SortVcf 为单线程 JVM 任务，预留 8 GiB 排序内存"
+    },
+    "CollectQCMetrics": {
+        "container": "schemabio/gatk:latest",
+        "cpu": 2,
+        "memory": "12 GiB",
+        "__comment__": "CollectAlignmentSummaryMetrics/CollectHsMetrics 均为单线程 Picard 工具（含 JVM GC），释放多余 CPU 供并行任务使用"
+    },
+    "CNVKit": {
+        "container": "schemabio/cnvkit:latest",
+        "cpu": 2,
+        "memory": "4 GiB",
+        "__comment__": "CNVKitFix / CNVKitAntitarget 等单线程步骤兜底"
+    },
+    "CNVKitCoverage": {
+        "container": "schemabio/cnvkit:latest",
+        "cpu": 8,
+        "memory": "12 GiB",
+        "__comment__": "cnvkit.py coverage 多进程并行，按约 1.5 GiB/进程 预留内存"
+    },
+    "CNVKitReference": {
+        "container": "schemabio/cnvkit:latest",
+        "cpu": 2,
+        "memory": "16 GiB",
+        "__comment__": "基线构建需同时载入全部样本 coverage 文件与参考基因组，单独提高内存上限"
+    },
+    "VEP": {
+        "container": "schemabio/vep:latest",
+        "cpu": 8,
+        "memory": "24 GiB",
+        "__comment__": "VEP 内存按约 3 GiB/fork 估算；VCF2Anno 会按输入 threads 动态覆盖"
+    },
+    "VEP_Parallel": {
+        "container": "schemabio/vep:latest",
+        "cpu": 2,
+        "memory": "6 GiB",
+        "__comment__": "按染色体 scatter 并行（约 25 片），--fork 2 兼顾单片内存效率与多片并发度"
+    },
+    "MtVEP": {
+        "container": "schemabio/vep:latest",
+        "cpu": 2,
+        "memory": "6 GiB",
+        "__comment__": "线粒体变异极少，避免回退到 8C/24G 的 VEP 造成资源等待"
+    },
+    "MeiVEP": {
+        "container": "schemabio/vep:latest",
+        "cpu": 2,
+        "memory": "6 GiB",
+        "__comment__": "转座子变异极少，避免回退到 8C/24G 的 VEP 造成资源等待"
+    },
+    "DeepVariant": {
+        "container": "schemabio/deepvariant:latest",
+        "cpu": 24,
+        "memory": "32 GiB",
+        "__comment__": "单样本关键路径提速至 24 分片，剩余 8 核可并发消化 QC/CNV/MT/STR/MEI 分支；若在 32C/64G+ 主机跑 Trio 偏好双样本并发可改为 cpu=16, memory=28 GiB"
+    },
+    "DeepTrio": {
+        "container": "google/deepvariant:deeptrio-latest",
+        "cpu": 24,
+        "memory": "48 GiB",
+        "__comment__": "单任务同时处理父母子 3 个 BAM（非 scatter），在 32C/64G+ 服务器上分配 24C/48G"
+    },
+    "GLNexus": {
+        "container": "schemabio/glnexus:latest",
+        "cpu": 16,
+        "memory": "32 GiB"
+    },
+    "Whatshap": {
+        "container": "schemabio/whatshap:latest",
+        "cpu": 1,
+        "memory": "4 GiB",
+        "__comment__": "whatshap phase 为单线程工具，按染色体 scatter 时设为 1 核可使并发度翻倍"
+    },
+    "CNVAnno": {
+        "container": "schemabio/cnvanno:latest",
+        "cpu": 2,
+        "memory": "4 GiB",
+        "__comment__": "单线程 Python 注释，Gene/Region 两路并发仅占用 4C/8G"
+    },
+    "ExpansionHunter": {
+        "container": "schemabio/expansionhunter:latest",
+        "cpu": 8,
+        "memory": "12 GiB"
+    },
+    "Stranger": {
+        "container": "schemabio/stranger:latest",
+        "cpu": 1,
+        "memory": "2 GiB",
+        "__comment__": "单线程轻量注释（约数十个 STR 位点）"
+    },
+    "AutoMap": {
+        "container": "schemabio/automap:latest",
+        "cpu": 2,
+        "memory": "4 GiB",
+        "__comment__": "单线程工具，Trio 模式下 3 样本并发共占用 6C/12G"
+    },
+    "TIEA_WES": {
+        "container": "schemabio/tiea_wes:latest",
+        "cpu": 2,
+        "memory": "8 GiB",
+        "__comment__": "单线程 Python 脚本，保留 8 GiB 内存供 BAM 扫描"
+    },
+    "Peddy": {
+        "container": "schemabio/peddy:latest",
+        "cpu": 8,
+        "memory": "8 GiB"
+    }
+}
