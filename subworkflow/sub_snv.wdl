@@ -4,6 +4,7 @@ import "../tasks/types.wdl"
 import "../tasks/propose_variants.wdl" as PROPOSE
 import "../tasks/whatshap.wdl" as WHATSHAP
 import "../tasks/somatic.wdl" as SOMATIC
+import "../tasks/vep.wdl" as VEP
 
 workflow SubSNV {
     input {
@@ -14,11 +15,17 @@ workflow SubSNV {
         File? normal_bai
         File? bed
         String fasta
+        String assembly
         Directory ref_dir
+        Directory cache_dir
+        Directory schema_bundle
+        String clinvar_version = "20260415"
         File? germline_resource_vcf
         File? germline_resource_index
         File? pon_vcf
         File? pon_index
+        File? hotspot_vcf
+        File? hotspot_index
         File filter_script
         Int max_reads_per_alignment_start = 0
         File runtime_config
@@ -45,6 +52,8 @@ workflow SubSNV {
             germline_resource_index = germline_resource_index,
             pon_vcf = pon_vcf,
             pon_index = pon_index,
+            hotspot_vcf = hotspot_vcf,
+            hotspot_index = hotspot_index,
             max_reads_per_alignment_start = max_reads_per_alignment_start,
             runtime_cfg = runtime_map["ProposeVariants"]
         }
@@ -61,6 +70,8 @@ workflow SubSNV {
             ref_dir = ref_dir,
             germline_resource_vcf = germline_resource_vcf,
             germline_resource_index = germline_resource_index,
+            hotspot_vcf = hotspot_vcf,
+            hotspot_index = hotspot_index,
             max_reads_per_alignment_start = max_reads_per_alignment_start,
             runtime_cfg = runtime_map["ProposeVariants"]
         }
@@ -107,6 +118,19 @@ workflow SubSNV {
         runtime_cfg = filter_rt
     }
 
+    # 参考 schema-germline：体细胞变异量相对较少，使用单任务 --fork 避免重复加载注释库
+    call VEP.VEP as AnnotateVep {
+        prefix = prefix,
+        vcf = FilterSomaticVcf.filtered_vcf,
+        cache_dir = cache_dir,
+        schema_bundle = schema_bundle,
+        assembly = assembly,
+        fasta = ref_fasta_name,
+        clinvar_version = clinvar_version,
+        ref_dir = ref_dir,
+        runtime_cfg = runtime_map["VEP"]
+    }
+
     output {
         File unfiltered_vcf = raw_vcf
         File unfiltered_vcf_idx = raw_vcf_idx
@@ -114,5 +138,6 @@ workflow SubSNV {
         File filtered_vcf = FilterSomaticVcf.filtered_vcf
         File filtered_vcf_idx = FilterSomaticVcf.filtered_vcf_idx
         File filter_summary = FilterSomaticVcf.filter_summary
+        File annotated_vcf = AnnotateVep.out_vcf
     }
 }

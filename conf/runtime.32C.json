@@ -165,7 +165,7 @@
         "__comment__": "基线构建需同时载入全部样本 coverage 文件与参考基因组，单独提高内存上限"
     },
     "VEP": {
-        "container": "schemabio/vep:latest",
+        "container": "schemabio/vep:116.0",
         "cpu": 8,
         "memory": "24 GiB",
         "__comment__": "VEP 内存按约 3 GiB/fork 估算；VCF2Anno 会按输入 threads 动态覆盖"

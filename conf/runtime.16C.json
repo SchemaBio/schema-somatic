@@ -165,7 +165,7 @@
         "__comment__": "基线构建需载入全部样本 coverage 文件与参考基因组，若为 64 GiB 内存主机可上调至 16 GiB"
     },
     "VEP": {
-        "container": "schemabio/vep:latest",
+        "container": "schemabio/vep:116.0",
         "cpu": 8,
         "memory": "24 GiB",
         "__comment__": "VEP 内存按约 3 GiB/fork 估算，与 VCF2Anno 默认 threads=8 一致；16C/32G 主机可安全运行"

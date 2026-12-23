@@ -165,7 +165,7 @@
         "__comment__": "基线构建需载入全部样本 coverage 文件与参考基因组"
     },
     "VEP": {
-        "container": "schemabio/vep:latest",
+        "container": "schemabio/vep:116.0",
         "cpu": 4,
         "memory": "12 GiB",
         "__comment__": "本机按 4 fork / 12 GiB 控制（约 3 GiB/fork）；运行 VCF2Anno 时也建议传 threads=4 避免本机卡顿"
