@@ -1,12 +1,12 @@
 version 1.2
 
-import "tasks/types.wdl"
-import "tasks/fastp.wdl" as FASTP
-import "tasks/bwamem.wdl" as BWAMEM
-import "tasks/fastdup.wdl" as FASTDUP
-import "tasks/fgumi.wdl" as FGUMI
+import "../tasks/types.wdl"
+import "../tasks/fastp.wdl" as FASTP
+import "../tasks/bwamem.wdl" as BWAMEM
+import "../tasks/fastdup.wdl" as FASTDUP
+import "../tasks/fgumi.wdl" as FGUMI
 
-workflow PreBam {
+workflow SubBam {
     input {
         String prefix
         File read_1
@@ -18,7 +18,7 @@ workflow PreBam {
         String fasta
         Directory ref_dir
         Int? threads
-        File runtime_config = "conf/runtime.16C.json"
+        File runtime_config
     }
 
     Map[String, TaskRuntime] runtime_map = read_json(runtime_config)

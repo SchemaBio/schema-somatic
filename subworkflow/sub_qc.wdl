@@ -1,12 +1,12 @@
 version 1.2
 
-import "tasks/types.wdl"
-import "tasks/samtools.wdl" as SAMTOOLS
-import "tasks/xamdst.wdl" as XAMDST
-import "tasks/somatic.wdl" as SOMATIC
-import "tasks/gatk.wdl" as GATK
+import "../tasks/types.wdl"
+import "../tasks/samtools.wdl" as SAMTOOLS
+import "../tasks/xamdst.wdl" as XAMDST
+import "../tasks/somatic.wdl" as SOMATIC
+import "../tasks/gatk.wdl" as GATK
 
-workflow PreQC {
+workflow SubQC {
     input {
         String prefix
         File bam
@@ -19,7 +19,7 @@ workflow PreQC {
         String assembly
         String fasta
         Directory ref_dir
-        File runtime_config = "conf/runtime.16C.json"
+        File runtime_config
     }
 
     Map[String, TaskRuntime] runtime_map = read_json(runtime_config)
