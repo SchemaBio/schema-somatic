@@ -29,16 +29,22 @@
         "__comment__": "仅检测 24 个 Pengelly SNP，bcftools mpileup 使用 --threads"
     },
     "SplitVcf": {
-        "container": "schemabio/somatic:latest",
+        "container": "schemabio/whatshap:2.8",
         "cpu": 2,
         "memory": "4 GiB",
-        "__comment__": "按染色体串行 bcftools view/index 拆分"
+        "__comment__": "按染色体串行 bcftools view/index 拆分（暂复用 whatshap:2.8 内置 bcftools，后续迁入 schemabio/somatic 后可切换）"
     },
     "UniversalMergeVcfs": {
-        "container": "schemabio/somatic:latest",
+        "container": "schemabio/whatshap:2.8",
         "cpu": 2,
         "memory": "8 GiB",
-        "__comment__": "当前 WDL 中 bcftools view/concat 未启用 --threads，属流式单线程合并，无需高核数与大内存"
+        "__comment__": "流式合并 VCF（暂复用 whatshap:2.8 内置 bcftools，后续迁入 schemabio/somatic 后可切换）"
+    },
+    "FilterSomaticVcf": {
+        "container": "schemabio/whatshap:2.8",
+        "cpu": 1,
+        "memory": "4 GiB",
+        "__comment__": "filter_somatic_vcf.py + bgzip/tabix（暂复用 whatshap:2.8 内置 Python3 与 tabix）"
     },
     "SNPInDelReport": {
         "container": "schemabio/somatic:latest",
@@ -134,6 +140,12 @@
         "memory": "12 GiB",
         "__comment__": "CollectAlignmentSummaryMetrics/CollectHsMetrics 均为单线程 Picard 工具（含 JVM GC），释放多余 CPU 供并行任务使用"
     },
+    "ProposeVariants": {
+        "container": "schemabio/propose_variants:v1.0.0-slim",
+        "cpu": 24,
+        "memory": "12 GiB",
+        "__comment__": "Permutect v1.0.0 Rust 版 Mutect2，内存占用极低；32C 下分配 24 核"
+    },
     "CNVKit": {
         "container": "schemabio/cnvkit:latest",
         "cpu": 2,
@@ -194,7 +206,7 @@
         "memory": "32 GiB"
     },
     "Whatshap": {
-        "container": "schemabio/whatshap:latest",
+        "container": "schemabio/whatshap:2.8",
         "cpu": 1,
         "memory": "4 GiB",
         "__comment__": "whatshap phase 为单线程工具，按染色体 scatter 时设为 1 核可使并发度翻倍"

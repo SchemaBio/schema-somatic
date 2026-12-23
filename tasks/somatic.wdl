@@ -81,3 +81,183 @@ task QCReport {
         memory: runtime_cfg.memory
     }
 }
+
+# 按染色体拆分 VCF（供 Whatshap 等散射并行）
+task SplitVcf {
+    input {
+        File vcf
+        File? vcf_tbi
+        TaskRuntime runtime_cfg
+    }
+
+    command <<<
+        set -euo pipefail
+
+        ln -s "~{vcf}" input.vcf.gz
+        idx="~{select_first([vcf_tbi, ""])}"
+        if [ -n "$idx" ]; then
+            ln -s "$idx" input.vcf.gz.tbi
+        elif [ -f "~{vcf}.tbi" ]; then
+            ln -s "~{vcf}.tbi" input.vcf.gz.tbi
+        else
+            bcftools index -t input.vcf.gz
+        fi
+
+        for chrom in $(bcftools view -h input.vcf.gz | grep "^##contig" | sed 's/.*ID=\([^,>]*\).*/\1/' | grep -E "^(chr)?([0-9]+|X|Y|MT?)$"); do
+            bcftools view input.vcf.gz --regions "$chrom" -O z -o "${chrom}.split.vcf.gz"
+            bcftools index -t "${chrom}.split.vcf.gz"
+        done
+    >>>
+
+    output {
+        Array[File] split_vcfs = glob("*.split.vcf.gz")
+        Array[File] split_vcf_tbis = glob("*.split.vcf.gz.tbi")
+    }
+
+    requirements {
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
+    }
+}
+
+# 合并多条染色体 VCF（兼容全部为空记录的边界情况）
+task UniversalMergeVcfs {
+    input {
+        String prefix
+        Array[File] vcfs
+        TaskRuntime runtime_cfg
+    }
+
+    command <<<
+        set -euo pipefail
+
+        VCF_ARRAY=(~{sep(" ", vcfs)})
+        if [ "${#VCF_ARRAY[@]}" -eq 0 ]; then
+            echo "[ERROR] UniversalMergeVcfs received empty vcfs array" >&2
+            exit 1
+        fi
+
+        : > processed_vcfs.txt
+        : > unsorted_list.tmp
+
+        for f in "${VCF_ARRAY[@]}"; do
+            fname=$(basename "$f")
+            if [[ "$fname" == *.vcf.gz ]] || [[ "$fname" == *.vcf.bgz ]]; then
+                ln -sf "$f" "$fname"
+            else
+                ln -sf "$f" "$fname"
+                compressed_name="${fname}.gz"
+                bcftools view -O z -o "$compressed_name" "$fname"
+                fname="$compressed_name"
+            fi
+            bcftools index -f -t "$fname"
+            echo "$fname" >> processed_vcfs.txt
+        done
+
+        while read -r f; do
+            INFO=$(bcftools view -H "$f" | head -n 1 | awk '{print $1"\t"$2}' || true)
+            if [ -n "$INFO" ]; then
+                printf "%s\t%s\n" "$f" "$INFO" >> unsorted_list.tmp
+            fi
+        done < processed_vcfs.txt
+
+        if [ -s unsorted_list.tmp ]; then
+            sort -k2,2V -k3,3n unsorted_list.tmp | cut -f1 > final_vcf_list.txt
+            bcftools concat -f final_vcf_list.txt -a -O z -o "~{prefix}.merged.vcf.gz"
+        else
+            first_vcf=$(head -n 1 processed_vcfs.txt)
+            bcftools view -h "$first_vcf" -O z -o "~{prefix}.merged.vcf.gz"
+        fi
+
+        bcftools index -f -t "~{prefix}.merged.vcf.gz"
+    >>>
+
+    output {
+        File merged_vcf = "~{prefix}.merged.vcf.gz"
+        File merged_vcf_tbi = "~{prefix}.merged.vcf.gz.tbi"
+    }
+
+    requirements {
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
+    }
+}
+
+# 对 propose_variants 输出应用 GATK FilterMutectCalls 对齐的 FILTER 标签
+task FilterSomaticVcf {
+    input {
+        String prefix
+        File vcf
+        File filter_script
+        Boolean is_paired
+        Boolean has_germline_resource
+        String? tumor_sample_name
+        String? normal_sample_name
+        Float min_tlod = 6.3
+        Float max_population_af = 0.001
+        Float max_germline_nlod = 0.0
+        Float max_normal_artifact_lod = 0.0
+        Float min_allele_fraction = 0.0
+        Int min_strand_reads = 1
+        Int min_strand_depth = 4
+        Float strand_bias_pvalue = 0.001
+        Int max_alt_alleles = 2
+        Int max_events_in_haplotype = 2
+        TaskRuntime runtime_cfg
+    }
+
+    String mode_str = if is_paired then "pair" else "single"
+
+    command <<<
+        set -euo pipefail
+
+        args=(
+            -i "~{vcf}"
+            -o "~{prefix}.filtered.vcf"
+            --mode "~{mode_str}"
+            --min-tlod ~{min_tlod}
+            --max-population-af ~{max_population_af}
+            --max-germline-nlod ~{max_germline_nlod}
+            --max-normal-artifact-lod ~{max_normal_artifact_lod}
+            --min-allele-fraction ~{min_allele_fraction}
+            --min-strand-reads ~{min_strand_reads}
+            --min-strand-depth ~{min_strand_depth}
+            --strand-bias-pvalue ~{strand_bias_pvalue}
+            --max-alt-alleles ~{max_alt_alleles}
+            --max-events-in-haplotype ~{max_events_in_haplotype}
+            --summary "~{prefix}.filter_summary.json"
+        )
+
+        if [ "~{if has_germline_resource then "true" else "false"}" = "true" ]; then
+            args+=(--has-germline-resource)
+        fi
+
+        tumor_sm="~{select_first([tumor_sample_name, ""])}"
+        if [ -n "$tumor_sm" ]; then
+            args+=(--tumor-sample "$tumor_sm")
+        fi
+
+        normal_sm="~{select_first([normal_sample_name, ""])}"
+        if [ -n "$normal_sm" ]; then
+            args+=(--normal-sample "$normal_sm")
+        fi
+
+        python3 "~{filter_script}" "${args[@]}"
+        bgzip -f "~{prefix}.filtered.vcf"
+        tabix -f -p vcf "~{prefix}.filtered.vcf.gz"
+    >>>
+
+    output {
+        File filtered_vcf = "~{prefix}.filtered.vcf.gz"
+        File filtered_vcf_idx = "~{prefix}.filtered.vcf.gz.tbi"
+        File filter_summary = "~{prefix}.filter_summary.json"
+    }
+
+    requirements {
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
+    }
+}
