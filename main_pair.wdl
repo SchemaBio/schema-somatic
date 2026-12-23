@@ -2,6 +2,7 @@ version 1.2
 
 import "subworkflow/sub_bam.wdl" as SUBBAM
 import "subworkflow/sub_snv.wdl" as SUBSNV
+import "subworkflow/sub_sv.wdl" as SUBSV
 
 workflow PairCancer {
     input {
@@ -15,14 +16,11 @@ workflow PairCancer {
         File normal_2
         String? normal_umi_struct_1
         String? normal_umi_struct_2
-        String umi_strategy = "adjacency"
-        Int umi_edits = 1
         String fasta
         String assembly
         Directory ref_dir
         Directory cache_dir
         Directory schema_bundle
-        String clinvar_version = "20260415"
         File? bed
         File? germline_resource_vcf
         File? germline_resource_index
@@ -30,13 +28,13 @@ workflow PairCancer {
         File? pon_index
         File? hotspot_vcf
         File? hotspot_index
-        File filter_script = "scripts/filter_somatic_vcf.py"
-        Int max_reads_per_alignment_start = 0
-        Int? threads
+        File? sv_pon_vcf
         File runtime_config = "conf/runtime.16C.json"
     }
 
     String ref_fasta_name = basename(fasta)
+    File snv_filter_script = "scripts/filter_somatic_vcf.py"
+    File sv_filter_script = "scripts/filter_loligo_vcf.py"
 
     call SUBBAM.SubBam as SubBamTumor {
         prefix = prefix,
@@ -44,11 +42,8 @@ workflow PairCancer {
         read_2 = read_2,
         umi_struct_1 = umi_struct_1,
         umi_struct_2 = umi_struct_2,
-        umi_strategy = umi_strategy,
-        umi_edits = umi_edits,
         fasta = ref_fasta_name,
         ref_dir = ref_dir,
-        threads = threads,
         runtime_config = runtime_config
     }
 
@@ -58,11 +53,8 @@ workflow PairCancer {
         read_2 = normal_2,
         umi_struct_1 = normal_umi_struct_1,
         umi_struct_2 = normal_umi_struct_2,
-        umi_strategy = umi_strategy,
-        umi_edits = umi_edits,
         fasta = ref_fasta_name,
         ref_dir = ref_dir,
-        threads = threads,
         runtime_config = runtime_config
     }
 
@@ -78,15 +70,31 @@ workflow PairCancer {
         ref_dir = ref_dir,
         cache_dir = cache_dir,
         schema_bundle = schema_bundle,
-        clinvar_version = clinvar_version,
         germline_resource_vcf = germline_resource_vcf,
         germline_resource_index = germline_resource_index,
         pon_vcf = pon_vcf,
         pon_index = pon_index,
         hotspot_vcf = hotspot_vcf,
         hotspot_index = hotspot_index,
-        filter_script = filter_script,
-        max_reads_per_alignment_start = max_reads_per_alignment_start,
+        filter_script = snv_filter_script,
+        runtime_config = runtime_config
+    }
+
+    call SUBSV.SubSV as SubSV {
+        prefix = prefix,
+        tumor_bam = SubBamTumor.bam,
+        tumor_bai = SubBamTumor.bai,
+        normal_bam = SubBamNormal.bam,
+        normal_bai = SubBamNormal.bai,
+        normal_prefix = normal,
+        bed = bed,
+        fasta = ref_fasta_name,
+        assembly = assembly,
+        ref_dir = ref_dir,
+        cache_dir = cache_dir,
+        schema_bundle = schema_bundle,
+        pon_vcf = sv_pon_vcf,
+        filter_script = sv_filter_script,
         runtime_config = runtime_config
     }
 
@@ -106,5 +114,11 @@ workflow PairCancer {
         File filtered_vcf_idx = SubSNV.filtered_vcf_idx
         File filter_summary = SubSNV.filter_summary
         File annotated_vcf = SubSNV.annotated_vcf
+        File raw_sv_vcf = SubSV.raw_sv_vcf
+        File? normal_sv_vcf = SubSV.normal_sv_vcf
+        File filtered_sv_vcf = SubSV.filtered_sv_vcf
+        File filtered_sv_vcf_idx = SubSV.filtered_sv_vcf_idx
+        File sv_filter_summary = SubSV.sv_filter_summary
+        File annotated_sv_vcf = SubSV.annotated_sv_vcf
     }
 }

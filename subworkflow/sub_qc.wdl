@@ -15,7 +15,6 @@ workflow SubQC {
         File json_report
         File markdup_stats
         Int sry_sex_cutoff
-        Int? threads
         String assembly
         String fasta
         Directory ref_dir
@@ -24,12 +23,6 @@ workflow SubQC {
 
     Map[String, TaskRuntime] runtime_map = read_json(runtime_config)
     String ref_fasta_name = basename(fasta)
-
-    TaskRuntime xamdst_rt = if defined(threads) then TaskRuntime {
-        container: runtime_map["Xamdst"].container,
-        cpu: select_first([threads]),
-        memory: runtime_map["Xamdst"].memory
-    } else runtime_map["Xamdst"]
 
     TaskRuntime qc_report_rt = if contains_key(runtime_map, "QCReport") then runtime_map["QCReport"] else runtime_map["somatic"]
 
@@ -46,7 +39,7 @@ workflow SubQC {
         bam = bam,
         bai = bai,
         bed = bed,
-        runtime_cfg = xamdst_rt
+        runtime_cfg = runtime_map["Xamdst"]
     }
 
     call GATK.CollectQCMetrics as CollectQCMetrics {

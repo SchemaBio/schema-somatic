@@ -79,3 +79,99 @@ task VEP {
         memory: runtime_cfg.memory
     }
 }
+
+# 针对 SV / 融合断点（Loligo BND 及符号 <DEL>/<DUP>/<INV>/<INS>）的专用 VEP 注释任务。
+# 移除了仅适用于 SNV/InDel 的精确匹配库（ClinVar/GnomAD/Pangolin/EVOScore2/AlphaMissense）与插件（FlankingSequence/MissenseZscoreTranscript），
+# 保留基因/转录本/外显子/内含子/结构域/MANE/Canonical/重叠比例/最近基因及可选 cytoBand 区间注释。
+task VepSV {
+    input {
+        String prefix
+        File vcf
+        Directory cache_dir
+        Directory? schema_bundle
+        String assembly
+        String fasta
+        Directory ref_dir
+        Int max_sv_size = 50000000
+        Boolean refseq_only = true
+        TaskRuntime runtime_cfg
+    }
+
+    Map[String, String] assembly_map = {
+        "GRCh38": "hg38",
+        "GRCh37": "hg19"
+    }
+    String? resolved_db_prefix = if contains_key(assembly_map, assembly) then assembly_map[assembly] else None
+    String db_prefix = select_first([resolved_db_prefix, "unknown"])
+    String ref_fasta = join_paths(ref_dir, fasta)
+    String? cytoband_bed = if defined(schema_bundle) then join_paths(select_first([schema_bundle]), "~{db_prefix}_cytoBand.bed.gz") else None
+
+    command <<<
+        set -euo pipefail
+
+        if [ "~{db_prefix}" = "unknown" ]; then
+            echo "Unsupported assembly: ~{assembly}" >&2
+            exit 1
+        fi
+
+        has_records="$(gzip -cdfq "~{vcf}" | awk '!/^#/ { c=1 } END { print c+0 }')"
+        if [ "$has_records" -eq 0 ]; then
+            echo "[INFO] Input SV VCF has no variant records; writing header-only output." >&2
+            gzip -cdfq "~{vcf}" > "~{prefix}.sv.vep.vcf"
+            exit 0
+        fi
+
+        fields="Uploaded_variation,Location,REF_ALLELE,Allele,UPLOADED_ALLELE,Consequence,IMPACT,SYMBOL,HGNC_ID,Feature,Feature_type,BIOTYPE,CANONICAL,MANE_SELECT,STRAND,EXON,INTRON,DOMAINS,DISTANCE,NEAREST,OverlapBP,OverlapPC"
+
+        args=(
+            --offline --cache
+            --dir_cache "~{cache_dir}" --merged
+            --force_overwrite --no_stats --fork ~{runtime_cfg.cpu}
+            -i "~{vcf}" -o "~{prefix}.sv.vep.vcf"
+            --format vcf --vcf
+            --buffer_size 50000
+            --fa "~{ref_fasta}"
+            --assembly "~{assembly}"
+            --max_sv_size ~{max_sv_size}
+            --no_escape
+            --exclude_predicted
+            --uploaded_allele
+            --show_ref_allele
+            --symbol
+            --biotype
+            --canonical
+            --mane_select
+            --numbers
+            --domains
+            --overlaps
+            --nearest symbol
+        )
+
+        if [ "~{if refseq_only then "true" else "false"}" = "true" ]; then
+            args+=(--transcript_filter "stable_id match N[MR]_")
+        fi
+
+        cytoband_file="~{select_first([cytoband_bed, ""])}"
+        if [ -n "$cytoband_file" ]; then
+            if [ ! -f "$cytoband_file" ]; then
+                echo "[ERROR] cytoBand BED not found: $cytoband_file" >&2
+                exit 1
+            fi
+            args+=(--custom "file=${cytoband_file},short_name=cytoBand,format=bed,type=overlap,coords=0")
+            fields="${fields},cytoBand"
+        fi
+
+        args+=(--fields "$fields")
+        vep "${args[@]}"
+    >>>
+
+    output {
+        File out_vcf = "~{prefix}.sv.vep.vcf"
+    }
+
+    requirements {
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
+    }
+}

@@ -146,6 +146,18 @@
         "memory": "6 GiB",
         "__comment__": "Permutect v1.0.0 Rust 版 Mutect2；本机限制 6 线程 / 6 GiB"
     },
+    "Loligo": {
+        "container": "schemabio/loligo:latest",
+        "cpu": 6,
+        "memory": "6 GiB",
+        "__comment__": "pzweuj/Loligo 静态二进制（待构建为 schemabio/loligo:latest）；本机限制 6 线程 / 6 GiB"
+    },
+    "FilterLoligoVcf": {
+        "container": "schemabio/whatshap:2.8",
+        "cpu": 1,
+        "memory": "4 GiB",
+        "__comment__": "filter_loligo_vcf.py + bgzip/tabix（暂复用 whatshap:2.8 内置 Python3 与 tabix）"
+    },
     "CNVKit": {
         "container": "schemabio/cnvkit:latest",
         "cpu": 2,

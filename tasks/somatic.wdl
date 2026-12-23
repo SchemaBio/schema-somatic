@@ -261,3 +261,74 @@ task FilterSomaticVcf {
         memory: runtime_cfg.memory
     }
 }
+
+# 对 Loligo v0.0.1 SV/融合断点 VCF 按 EVENT 维度进行一致性过滤打标
+task FilterLoligoVcf {
+    input {
+        String prefix
+        File tumor_vcf
+        File filter_script
+        File? normal_vcf
+        File? pon_vcf
+        Int match_dist = 50
+        Int min_uniq_frag = 4
+        Int min_pe_only = 5
+        Int min_clip_only = 6
+        Float min_af = 0.005
+        Float min_mean_mapq = 20.0
+        Float max_ambig_frac = 0.5
+        Int min_sv_size = 50
+        Float max_dup_frac = 0.85
+        Boolean keep_single_breakends = false
+        TaskRuntime runtime_cfg
+    }
+
+    command <<<
+        set -euo pipefail
+
+        args=(
+            -i "~{tumor_vcf}"
+            -o "~{prefix}.sv.filtered.vcf"
+            --match-dist ~{match_dist}
+            --min-uniq-frag ~{min_uniq_frag}
+            --min-pe-only ~{min_pe_only}
+            --min-clip-only ~{min_clip_only}
+            --min-af ~{min_af}
+            --min-mean-mapq ~{min_mean_mapq}
+            --max-ambig-frac ~{max_ambig_frac}
+            --min-sv-size ~{min_sv_size}
+            --max-dup-frac ~{max_dup_frac}
+            --summary "~{prefix}.sv.filter_summary.json"
+        )
+
+        normal_file="~{select_first([normal_vcf, ""])}"
+        if [ -n "$normal_file" ]; then
+            args+=(--normal-vcf "$normal_file")
+        fi
+
+        pon_file="~{select_first([pon_vcf, ""])}"
+        if [ -n "$pon_file" ]; then
+            args+=(--pon-vcf "$pon_file")
+        fi
+
+        if [ "~{if keep_single_breakends then "true" else "false"}" = "true" ]; then
+            args+=(--keep-single-breakends)
+        fi
+
+        python3 "~{filter_script}" "${args[@]}"
+        bgzip -f "~{prefix}.sv.filtered.vcf"
+        tabix -f -p vcf "~{prefix}.sv.filtered.vcf.gz"
+    >>>
+
+    output {
+        File filtered_vcf = "~{prefix}.sv.filtered.vcf.gz"
+        File filtered_vcf_idx = "~{prefix}.sv.filtered.vcf.gz.tbi"
+        File filter_summary = "~{prefix}.sv.filter_summary.json"
+    }
+
+    requirements {
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
+    }
+}
