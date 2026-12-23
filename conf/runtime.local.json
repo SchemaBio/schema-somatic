@@ -76,6 +76,24 @@
         "memory": "14 GiB",
         "__comment__": "限制 8 线程（50% CPU），14 GiB 预约避免在 WSL 下多样本并发占满内存"
     },
+    "FgumiExtract": {
+        "container": "quay.io/biocontainers/fgumi:0.9.0--h54198d6_0",
+        "cpu": 4,
+        "memory": "4 GiB",
+        "__comment__": "本机限制 4 线程 / 4 GiB，避免与其它任务叠加触发 Swap"
+    },
+    "FgumiFastq": {
+        "container": "quay.io/biocontainers/fgumi:0.9.0--h54198d6_0",
+        "cpu": 4,
+        "memory": "3 GiB",
+        "__comment__": "本机限制 4 线程 / 3 GiB"
+    },
+    "FgumiZipperDedup": {
+        "container": "quay.io/biocontainers/fgumi:0.9.0--h54198d6_0",
+        "cpu": 6,
+        "memory": "12 GiB",
+        "__comment__": "本机限制 6 线程 / 12 GiB，zipper|sort 阶段自动拆分线程避免超订"
+    },
     "Xamdst": {
         "container": "schemabio/mapping:latest",
         "cpu": 4,

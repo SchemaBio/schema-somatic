@@ -76,6 +76,24 @@
         "memory": "16 GiB",
         "__comment__": "无下游管道，留 2 核余量给系统 IO 及并行轻任务"
     },
+    "FgumiExtract": {
+        "container": "quay.io/biocontainers/fgumi:0.9.0--h54198d6_0",
+        "cpu": 8,
+        "memory": "8 GiB",
+        "__comment__": "fgumi extract 从 FASTQ 提取 UMI 写入 unmapped BAM（--max-memory auto）"
+    },
+    "FgumiFastq": {
+        "container": "quay.io/biocontainers/fgumi:0.9.0--h54198d6_0",
+        "cpu": 8,
+        "memory": "4 GiB",
+        "__comment__": "fgumi fastq 将 unmapped BAM 拆分为双端 BGZF FASTQ 供比对与 HLA 使用"
+    },
+    "FgumiZipperDedup": {
+        "container": "quay.io/biocontainers/fgumi:0.9.0--h54198d6_0",
+        "cpu": 12,
+        "memory": "24 GiB",
+        "__comment__": "fgumi zipper|sort(template-coordinate) -> dedup -> sort(coordinate --write-index)，适配 16C/32G 及以上内存"
+    },
     "Xamdst": {
         "container": "schemabio/mapping:latest",
         "cpu": 4,
