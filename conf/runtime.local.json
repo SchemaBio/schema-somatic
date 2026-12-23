@@ -12,7 +12,7 @@
         "__comment__": "超轻量任务兜底（ValidateBaseline*/PrepareCNVReference/UpdateCNVKitReference/InferVcfSex 等）"
     },
     "QCReport": {
-        "container": "python:3.12-slim",
+        "container": "python:latest",
         "cpu": 1,
         "memory": "2 GiB",
         "__comment__": "PreQC 汇总脚本当前为内联 Python，暂使用 python:3.12-slim；后续迁入 schemabio/somatic 镜像后可移除或切换"
@@ -29,19 +29,19 @@
         "__comment__": "仅检测 24 个 Pengelly SNP，bcftools mpileup 使用 --threads"
     },
     "SplitVcf": {
-        "container": "schemabio/whatshap:2.8",
+        "container": "schemabio/whatshap:latest",
         "cpu": 1,
         "memory": "4 GiB",
         "__comment__": "按染色体串行 bcftools view/index 拆分（暂复用 whatshap:2.8 内置 bcftools，后续迁入 schemabio/somatic 后可切换）"
     },
     "UniversalMergeVcfs": {
-        "container": "schemabio/whatshap:2.8",
+        "container": "schemabio/whatshap:latest",
         "cpu": 2,
         "memory": "6 GiB",
         "__comment__": "流式合并 VCF（暂复用 whatshap:2.8 内置 bcftools，后续迁入 schemabio/somatic 后可切换）"
     },
     "FilterSomaticVcf": {
-        "container": "schemabio/whatshap:2.8",
+        "container": "schemabio/whatshap:latest",
         "cpu": 1,
         "memory": "4 GiB",
         "__comment__": "filter_somatic_vcf.py + bgzip/tabix（暂复用 whatshap:2.8 内置 Python3 与 tabix）"
@@ -141,7 +141,7 @@
         "__comment__": "单线程 Picard 工具，8 GiB 预约避免与 DeepVariant 并发叠加引发内存抖动"
     },
     "ProposeVariants": {
-        "container": "schemabio/propose_variants:v1.0.0-slim",
+        "container": "schemabio/propose_variants:latest",
         "cpu": 6,
         "memory": "6 GiB",
         "__comment__": "Permutect v1.0.0 Rust 版 Mutect2；本机限制 6 线程 / 6 GiB"
@@ -153,7 +153,7 @@
         "__comment__": "pzweuj/Loligo 静态二进制（待构建为 schemabio/loligo:latest）；本机限制 6 线程 / 6 GiB"
     },
     "FilterLoligoVcf": {
-        "container": "schemabio/whatshap:2.8",
+        "container": "schemabio/whatshap:latest",
         "cpu": 1,
         "memory": "4 GiB",
         "__comment__": "filter_loligo_vcf.py + bgzip/tabix（暂复用 whatshap:2.8 内置 Python3 与 tabix）"
@@ -177,7 +177,7 @@
         "__comment__": "基线构建需载入全部样本 coverage 文件与参考基因组"
     },
     "VEP": {
-        "container": "schemabio/vep:116.0",
+        "container": "schemabio/vep:latest",
         "cpu": 4,
         "memory": "12 GiB",
         "__comment__": "本机按 4 fork / 12 GiB 控制（约 3 GiB/fork）；运行 VCF2Anno 时也建议传 threads=4 避免本机卡顿"
@@ -219,7 +219,7 @@
         "__comment__": "本机限制 6 线程 / 12 GiB，平稳完成家系 GVCF 合并"
     },
     "Whatshap": {
-        "container": "schemabio/whatshap:2.8",
+        "container": "schemabio/whatshap:latest",
         "cpu": 2,
         "memory": "5 GiB",
         "__comment__": "whatshap phase 为单线程工具；设 2C/5G 作为调度节流阀，将 WSL（21.5 GiB）下 scatter 并发上限控制在 4 片（实际仅占 4 线程与 ~4~6 GiB），避免磁盘 IO 和 CPU 抢占桌面"
