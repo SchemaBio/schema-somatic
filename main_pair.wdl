@@ -1,8 +1,35 @@
 version 1.2
 
 import "subworkflow/sub_bam.wdl" as SUBBAM
+import "subworkflow/sub_qc.wdl" as SUBQC
 import "subworkflow/sub_snv.wdl" as SUBSNV
 import "subworkflow/sub_sv.wdl" as SUBSV
+import "subworkflow/sub_cnv.wdl" as SUBCNV
+
+# 参考 schema-germline/single.wdl：统一封装核心产物路径与状态，避免主流程平铺大量中间文件。
+struct PairPipelineSummary {
+    String prefix
+    String normal
+    String status
+    String pipeline
+    String version
+    File tumor_bam
+    File tumor_bai
+    File normal_bam
+    File normal_bai
+    File? bed
+    File? tumor_qc
+    File? normal_qc
+    File snv_vcf
+    File snv_vcf_idx
+    File snv_annotated
+    File sv_vcf
+    File sv_vcf_idx
+    File sv_annotated
+    File cnv_raw
+    File cnv_segment
+    File cnv_bin
+}
 
 workflow PairCancer {
     input {
@@ -29,6 +56,7 @@ workflow PairCancer {
         File? hotspot_vcf
         File? hotspot_index
         File? sv_pon_vcf
+        File? ref_flat
         File runtime_config = "conf/runtime.16C.json"
     }
 
@@ -56,6 +84,34 @@ workflow PairCancer {
         fasta = ref_fasta_name,
         ref_dir = ref_dir,
         runtime_config = runtime_config
+    }
+
+    if (defined(bed)) {
+        call SUBQC.SubQC as SubQCTumor {
+            prefix = prefix,
+            bam = SubBamTumor.bam,
+            bai = SubBamTumor.bai,
+            bed = select_first([bed]),
+            json_report = SubBamTumor.fastq_report,
+            markdup_stats = SubBamTumor.stats,
+            assembly = assembly,
+            fasta = ref_fasta_name,
+            ref_dir = ref_dir,
+            runtime_config = runtime_config
+        }
+
+        call SUBQC.SubQC as SubQCNormal {
+            prefix = normal,
+            bam = SubBamNormal.bam,
+            bai = SubBamNormal.bai,
+            bed = select_first([bed]),
+            json_report = SubBamNormal.fastq_report,
+            markdup_stats = SubBamNormal.stats,
+            assembly = assembly,
+            fasta = ref_fasta_name,
+            ref_dir = ref_dir,
+            runtime_config = runtime_config
+        }
     }
 
     call SUBSNV.SubSNV as SubSNV {
@@ -98,27 +154,46 @@ workflow PairCancer {
         runtime_config = runtime_config
     }
 
+    call SUBCNV.SubCNV as SubCNV {
+        prefix = prefix,
+        tumor_bam = SubBamTumor.bam,
+        tumor_bai = SubBamTumor.bai,
+        normal_bam = SubBamNormal.bam,
+        normal_bai = SubBamNormal.bai,
+        normal_prefix = normal,
+        bed = bed,
+        ref_flat = ref_flat,
+        fasta = ref_fasta_name,
+        assembly = assembly,
+        ref_dir = ref_dir,
+        runtime_config = runtime_config
+    }
+
     output {
-        File tumor_bam = SubBamTumor.bam
-        File tumor_bai = SubBamTumor.bai
-        File tumor_fastq_report = SubBamTumor.fastq_report
-        File tumor_stats = SubBamTumor.stats
-        File normal_bam = SubBamNormal.bam
-        File normal_bai = SubBamNormal.bai
-        File normal_fastq_report = SubBamNormal.fastq_report
-        File normal_stats = SubBamNormal.stats
-        File unfiltered_vcf = SubSNV.unfiltered_vcf
-        File unfiltered_vcf_idx = SubSNV.unfiltered_vcf_idx
-        File snv_stats = SubSNV.stats
-        File filtered_vcf = SubSNV.filtered_vcf
-        File filtered_vcf_idx = SubSNV.filtered_vcf_idx
-        File filter_summary = SubSNV.filter_summary
-        File annotated_vcf = SubSNV.annotated_vcf
-        File raw_sv_vcf = SubSV.raw_sv_vcf
-        File? normal_sv_vcf = SubSV.normal_sv_vcf
-        File filtered_sv_vcf = SubSV.filtered_sv_vcf
-        File filtered_sv_vcf_idx = SubSV.filtered_sv_vcf_idx
-        File sv_filter_summary = SubSV.sv_filter_summary
-        File annotated_sv_vcf = SubSV.annotated_sv_vcf
+        File summary = write_json(
+            PairPipelineSummary {
+                prefix: prefix,
+                normal: normal,
+                status: "Success",
+                pipeline: "Cancer_Pair",
+                version: "v0.0.1",
+                tumor_bam: SubBamTumor.bam,
+                tumor_bai: SubBamTumor.bai,
+                normal_bam: SubBamNormal.bam,
+                normal_bai: SubBamNormal.bai,
+                bed: bed,
+                tumor_qc: SubQCTumor.qc_report,
+                normal_qc: SubQCNormal.qc_report,
+                snv_vcf: SubSNV.filtered_vcf,
+                snv_vcf_idx: SubSNV.filtered_vcf_idx,
+                snv_annotated: SubSNV.annotated_vcf,
+                sv_vcf: SubSV.filtered_sv_vcf,
+                sv_vcf_idx: SubSV.filtered_sv_vcf_idx,
+                sv_annotated: SubSV.annotated_sv_vcf,
+                cnv_raw: SubCNV.cnv_ratios,
+                cnv_segment: SubCNV.cnv_segment_anno,
+                cnv_bin: SubCNV.cnv_bin_anno
+            }
+        )
     }
 }

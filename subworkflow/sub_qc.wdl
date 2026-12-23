@@ -14,7 +14,7 @@ workflow SubQC {
         File bed
         File json_report
         File markdup_stats
-        Int sry_sex_cutoff
+        Int sry_sex_cutoff = 30
         String assembly
         String fasta
         Directory ref_dir
