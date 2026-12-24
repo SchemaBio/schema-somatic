@@ -262,7 +262,7 @@ task FilterSomaticVcf {
     }
 }
 
-# 对 Loligo SV/融合断点 VCF 按 EVENT 维度进行过滤标签合并，并导出 PASS 子集供 VepSV 加速注释
+# 对 Loligo SV/融合断点 VCF 按 EVENT 维度进行过滤标签合并（软过滤）
 task FilterLoligoVcf {
     input {
         String prefix
@@ -294,7 +294,6 @@ task FilterLoligoVcf {
         args=(
             -i "~{tumor_vcf}"
             -o "~{prefix}.sv.filtered.vcf"
-            --pass-output "~{prefix}.sv.pass.vcf"
             --mode "~{filter_mode}"
             --match-dist ~{match_dist}
             --min-uniq-frag ~{min_uniq_frag}
@@ -329,15 +328,11 @@ task FilterLoligoVcf {
         python3 "~{filter_script}" "${args[@]}"
         bgzip -f "~{prefix}.sv.filtered.vcf"
         tabix -f -p vcf "~{prefix}.sv.filtered.vcf.gz"
-        bgzip -f "~{prefix}.sv.pass.vcf"
-        tabix -f -p vcf "~{prefix}.sv.pass.vcf.gz"
     >>>
 
     output {
         File filtered_vcf = "~{prefix}.sv.filtered.vcf.gz"
         File filtered_vcf_idx = "~{prefix}.sv.filtered.vcf.gz.tbi"
-        File pass_vcf = "~{prefix}.sv.pass.vcf.gz"
-        File pass_vcf_idx = "~{prefix}.sv.pass.vcf.gz.tbi"
         File filter_summary = "~{prefix}.sv.filter_summary.json"
     }
 

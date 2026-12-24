@@ -82,10 +82,10 @@ workflow SubSV {
         runtime_cfg = filter_rt
     }
 
-    # 仅将 PASS 事件传入 VepSV 加速注释；完整软过滤 VCF 仍保留在 filtered_sv_vcf 供复核
+    # 将完整软过滤 VCF 传入 VepSV 注释，保留全部事件及 FILTER 标签供前端筛选与复核
     call VEP.VepSV as AnnotateSvVep {
         prefix = prefix,
-        vcf = FilterLoligoVcf.pass_vcf,
+        vcf = FilterLoligoVcf.filtered_vcf,
         cache_dir = cache_dir,
         schema_bundle = schema_bundle,
         assembly = assembly,
@@ -111,8 +111,6 @@ workflow SubSV {
         File? normal_sv_vcf = LoligoNormal.vcf
         File filtered_sv_vcf = FilterLoligoVcf.filtered_vcf
         File filtered_sv_vcf_idx = FilterLoligoVcf.filtered_vcf_idx
-        File pass_sv_vcf = FilterLoligoVcf.pass_vcf
-        File pass_sv_vcf_idx = FilterLoligoVcf.pass_vcf_idx
         File sv_filter_summary = FilterLoligoVcf.filter_summary
         File annotated_sv_vcf = AnnotateSvVep.out_vcf
         File sv_report = FormatSvReport.sv_report

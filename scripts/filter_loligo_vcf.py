@@ -341,7 +341,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("-i", "--input", required=True, type=Path, help="Input Loligo VCF (.vcf/.vcf.gz/.vcf.bgz)")
     parser.add_argument("-o", "--output", required=True, type=Path, help="Output filtered VCF (.vcf/.vcf.gz)")
-    parser.add_argument("--pass-output", type=Path, help="Optional PASS-only VCF output path (to accelerate VepSV)")
     parser.add_argument(
         "--mode",
         choices=("auto", "merge", "full"),
@@ -483,7 +482,6 @@ def main() -> None:
     pass_records = 0
     tag_counts: Counter[str] = Counter()
     event_pass_counts: Dict[str, bool] = {}
-    pass_lines: List[str] = []
 
     with open_text_write(args.output) as fout:
         for line in header_lines:
@@ -502,30 +500,12 @@ def main() -> None:
                 cols[6] = "PASS"
                 pass_records += 1
                 event_pass_counts[ev_key] = True
-                line_out = "\t".join(cols) + "\n"
-                if args.pass_output is not None:
-                    pass_lines.append(line_out)
             else:
                 cols[6] = ";".join(ordered)
                 event_pass_counts[ev_key] = False
                 for t in ordered:
                     tag_counts[t] += 1
-                line_out = "\t".join(cols) + "\n"
-            fout.write(line_out)
-
-    if args.pass_output is not None:
-        with open_text_write(args.pass_output) as fpass:
-            for line in header_lines:
-                fpass.write(line)
-            if "PASS" not in existing_filter_ids:
-                fpass.write('##FILTER=<ID=PASS,Description="All filters passed">\n')
-            for fname in enabled_filters:
-                if fname not in existing_filter_ids:
-                    fpass.write(f'##FILTER=<ID={fname},Description="{FILTER_DESCRIPTIONS[fname]}">\n')
-            if chrom_line is not None:
-                fpass.write(chrom_line)
-            for line_out in pass_lines:
-                fpass.write(line_out)
+            fout.write("\t".join(cols) + "\n")
 
     if args.summary:
         args.summary.parent.mkdir(parents=True, exist_ok=True)

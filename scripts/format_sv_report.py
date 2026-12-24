@@ -657,41 +657,58 @@ def predict_reading_frame(
 
 def annotate_reciprocal_events(rows: List[Dict[str, str]], reciprocal_dist: int) -> None:
     """Link pairs of distinct BND events with matching coordinates and opposite retained_side on both ends."""
-    paired_idxs = [
-        i
-        for i, r in enumerate(rows)
-        if r["chrom_a"] and r["chrom_b"] and r["retained_side_a"] in {"L", "R"} and r["retained_side_b"] in {"L", "R"}
-    ]
     matches: Dict[int, List[Tuple[int, str]]] = defaultdict(list)
 
-    for ii, i in enumerate(paired_idxs):
-        ri = rows[i]
-        ai = (ri["chrom_a"], int(ri["pos_a"]), ri["retained_side_a"])
-        bi = (ri["chrom_b"], int(ri["pos_b"]), ri["retained_side_b"])
-        for j in paired_idxs[ii + 1 :]:
-            rj = rows[j]
-            aj = (rj["chrom_a"], int(rj["pos_a"]), rj["retained_side_a"])
-            bj = (rj["chrom_b"], int(rj["pos_b"]), rj["retained_side_b"])
+    if reciprocal_dist >= 0:
+        bucket_size = max(1, reciprocal_dist)
+        opp_side = {"L": "R", "R": "L"}
+        buckets: Dict[Tuple[str, str, str, str, int, int], List[Tuple[int, int, int]]] = defaultdict(list)
+        paired_events: List[Tuple[int, str, int, str, str, int, str]] = []
 
-            best_dist: Optional[int] = None
-            # Direct mapping (A<->A, B<->B)
-            if ai[0] == aj[0] and bi[0] == bj[0] and ai[2] != aj[2] and bi[2] != bj[2]:
-                d1 = abs(ai[1] - aj[1])
-                d2 = abs(bi[1] - bj[1])
-                if d1 <= reciprocal_dist and d2 <= reciprocal_dist:
-                    best_dist = d1 + d2
-            # Swapped mapping (A<->B, B<->A)
-            if ai[0] == bj[0] and bi[0] == aj[0] and ai[2] != bj[2] and bi[2] != aj[2]:
-                d1 = abs(ai[1] - bj[1])
-                d2 = abs(bi[1] - aj[1])
-                if d1 <= reciprocal_dist and d2 <= reciprocal_dist:
-                    cand = d1 + d2
-                    if best_dist is None or cand < best_dist:
-                        best_dist = cand
+        for i, r in enumerate(rows):
+            ret_a = r["retained_side_a"]
+            ret_b = r["retained_side_b"]
+            if not (r["chrom_a"] and r["chrom_b"] and ret_a in opp_side and ret_b in opp_side):
+                continue
+            pos_a = parse_int(r["pos_a"])
+            pos_b = parse_int(r["pos_b"])
+            if pos_a is None or pos_b is None:
+                continue
+            chrom_a = r["chrom_a"]
+            chrom_b = r["chrom_b"]
+            paired_events.append((i, chrom_a, pos_a, ret_a, chrom_b, pos_b, ret_b))
+            buckets[(chrom_a, chrom_b, ret_a, ret_b, pos_a // bucket_size, pos_b // bucket_size)].append(
+                (i, pos_a, pos_b)
+            )
 
-            if best_dist is not None:
-                matches[i].append((best_dist, rj["event_id"]))
-                matches[j].append((best_dist, ri["event_id"]))
+        for i, chrom_a, pos_a, ret_a, chrom_b, pos_b, ret_b in paired_events:
+            pair_best: Dict[int, int] = {}
+            opp_a = opp_side[ret_a]
+            opp_b = opp_side[ret_b]
+            for q_ca, q_pa, q_ra, q_cb, q_pb, q_rb in (
+                # Direct mapping (A<->A, B<->B)
+                (chrom_a, pos_a, opp_a, chrom_b, pos_b, opp_b),
+                # Swapped mapping (A<->B, B<->A)
+                (chrom_b, pos_b, opp_b, chrom_a, pos_a, opp_a),
+            ):
+                ba = q_pa // bucket_size
+                bb = q_pb // bucket_size
+                for da in (-1, 0, 1):
+                    for db in (-1, 0, 1):
+                        for j, jp1, jp2 in buckets.get((q_ca, q_cb, q_ra, q_rb, ba + da, bb + db), ()):
+                            if j <= i:
+                                continue
+                            d1 = abs(q_pa - jp1)
+                            d2 = abs(q_pb - jp2)
+                            if d1 <= reciprocal_dist and d2 <= reciprocal_dist:
+                                cand = d1 + d2
+                                prev = pair_best.get(j)
+                                if prev is None or cand < prev:
+                                    pair_best[j] = cand
+
+            for j, best_dist in pair_best.items():
+                matches[i].append((best_dist, rows[j]["event_id"]))
+                matches[j].append((best_dist, rows[i]["event_id"]))
 
     for i, r in enumerate(rows):
         if i in matches:
@@ -886,8 +903,12 @@ def main() -> None:
         igh_cfg = all_igh.get(args.assembly)
     annotate_igh_events(rows, igh_cfg)
 
-    rows.sort(
-        key=lambda r: (
+    def row_sort_key(r: Dict[str, str]) -> Tuple:
+        af = parse_float(r["af"])
+        return (
+            0 if r["filter"] == "PASS" else 1,
+            0 if af is not None else 1,
+            -(af if af is not None else 0.0),
             CLASS_RANK.get(r["sv_class"], 99),
             1 if r["igh_mechanism"] == "IGH_INTERNAL" else 0,
             0
@@ -897,11 +918,11 @@ def main() -> None:
             )
             else 1,
             0 if r["orientation_status"] == "IN_ORIENTATION" else 1,
-            -(parse_float(r["af"]) or 0.0),
             -(parse_int(r["uniq_frag"]) or 0),
             r["event_id"],
         )
-    )
+
+    rows.sort(key=row_sort_key)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("w", encoding="utf-8", newline="") as fout:
