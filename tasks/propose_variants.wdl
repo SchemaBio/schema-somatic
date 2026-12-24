@@ -2,9 +2,46 @@ version 1.2
 
 import "types.wdl"
 
-# propose_variants（Permutect v1.0.0 Rust Mutect2 替代工具）
+# propose_variants（Permutect v1.0.0-patch2，支持染色体别名和 gnomAD AF_joint）
 # 维护单样本（tumor-only）与配对样本（tumor-normal）两个模式。
 # 备注：germline_resource 与 panel_of_normals 要求索引与 VCF 同目录，因此通过软链保证配对路径。
+
+# MSKCC 原始 VCF 含 MAF 的 "-" 表示法，需要按参考序列补齐锚点。
+task PrepareMskccHotspots {
+    input {
+        File hotspot_script
+        File vcf
+        File vcf_index
+        File? bed
+        Directory ref_dir
+        String fasta
+        TaskRuntime runtime_cfg
+    }
+
+    String ref_fasta = join_paths(ref_dir, fasta)
+
+    command <<<
+        set -euo pipefail
+        ln -s "~{vcf}" input.vcf.gz
+        case "~{vcf_index}" in
+            *.csi) ln -s "~{vcf_index}" input.vcf.gz.csi ;;
+            *.tbi) ln -s "~{vcf_index}" input.vcf.gz.tbi ;;
+            *) echo "Expected a .tbi or .csi index for MSKCC hotspots" >&2; exit 1 ;;
+        esac
+        python3 "~{hotspot_script}" input.vcf.gz "~{ref_fasta}" "~{select_first([bed, ""])}"
+    >>>
+
+    output {
+        File prepared = "hotspot.vcf.gz"
+        File prepared_index = "hotspot.vcf.gz.tbi"
+    }
+
+    requirements {
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
+    }
+}
 
 task ProposeVariantsSingle {
     input {
@@ -30,6 +67,7 @@ task ProposeVariantsSingle {
         set -euo pipefail
 
         args=(
+            --allow-chr-aliases
             -R "~{ref_fasta}"
             -I "~{tumor_bam}"
             --read-index "~{tumor_bai}"
@@ -133,6 +171,7 @@ task ProposeVariantsPair {
         set -euo pipefail
 
         args=(
+            --allow-chr-aliases
             -R "~{ref_fasta}"
             -I "~{tumor_bam}"
             -I "~{normal_bam}"

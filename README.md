@@ -18,6 +18,7 @@ schema-somatic/
 │   └── sub_other_2.wdl        # 预留占位
 ├── tasks/                     # 原子任务定义（仅保留当前流程使用的任务）
 ├── scripts/
+│   ├── prepare_mskcc_hotspots.py # 将 MSKCC 的 MAF 插入缺失转成标准 VCF
 │   ├── filter_somatic_vcf.py  # SNV/InDel FILTER 标签脚本（对齐 GATK FilterMutectCalls）
 │   ├── filter_loligo_vcf.py   # Loligo SV/融合按 EVENT 维度过滤打标脚本
 │   ├── chemotherapy_sites.py  # 化疗位点分型脚本
@@ -85,9 +86,33 @@ miniwdl run main_tumor_only.wdl \
     --dir test/out_tumor_only
 ```
 
+### 3. GRCh37 的 gnomAD 和 MSKCC 热点
+
+配对和单样本流程在 `assembly = "GRCh37"` 时默认启用 `use_hg19_snv_resources`。
+将 `schema_bundle` 指向 hg19 资源目录（本机 WSL 为 `/mnt/e/SchemaBio/database/hg19/schema_bundle`），
+原有的四个 VCF 和索引输入可保持 `null`。流程从该目录读取以下文件及同名的 `.tbi` 索引。
+
+| 文件 | 用途 |
+| --- | --- |
+| `hg19_gnomad.v4.1.filtered.vcf.gz` | 直接作为 `--germline-resource`。优先使用头部声明的 `INFO/AF`，未声明时使用 `INFO/AF_joint`。下游启用 `germline` 过滤标签。 |
+| `hg19_mskcc_hotspot.v2.vcf.gz` | 用参考 FASTA 为 MAF 风格的插入、缺失补锚点，校验 REF，排序、左对齐并去重后作为 `--alleles` 强制分型。 |
+
+热点处理采用 [MSKCC 的 MAF 坐标约定](https://github.com/mskcc/vcf2maf/blob/main/maf2vcf.pl)，
+忽略未通过过滤的记录，并在任务日志中统计非法或与参考不符的记录。指定 BED 时，
+预处理按每个区间两侧各 100 bp 取热点，调用范围仍由原 BED 决定。未提供 BED 时处理全库。
+该库含大量位点，强制分型会增加候选数和运行时间。原始数据库文件保持不变。
+
+- `germline_resource_vcf` / `germline_resource_index` 和 `hotspot_vcf` / `hotspot_index` 可分别覆盖默认资源，
+  每组必须成对提供。手动传入同名的 MSKCC 原始文件也会执行上述转换，其他自定义热点需为标准 VCF。
+- 要关闭自动加载，将 `PairCancer.use_hg19_snv_resources` 或 `TumorOnlyCancer.use_hg19_snv_resources` 设为 `false`。
+  显式提供的资源仍会使用。GRCh38 不自动加载上述 hg19 文件。
+- 两种模式均传入 `--allow-chr-aliases`。VCF 支持 `1`–`22`、`X`、`Y`、`MT` 与对应
+  `chr1`–`chr22`、`chrX`、`chrY`、`chrM` 双向匹配。BED 和 BAM 仍需使用参考的染色体名。
+
 ## 运行镜像说明
 
-三个 `conf/runtime.*.json` 已清理为 **23 个在用键**，镜像标签统一使用 `:latest`（如 `schemabio/mapping:latest`、`schemabio/fgumi:latest`、`schemabio/gatk:latest`、`schemabio/propose_variants:latest`、`schemabio/whatshap:latest`、`schemabio/vep:latest`、`schemabio/loligo:latest`、`schemabio/cnvkit:latest`、`schemabio/cnvanno:latest`、`schemabio/somatic:latest`）。
+三个 `conf/runtime.*.json` 均将 `ProposeVariants` 固定为 `schemabio/propose_variants:v1.0.0-patch2`，
+以支持染色体别名和 `AF_joint`。热点预处理复用 `somatic` 镜像中的 Python、pysam 和 bcftools。
 
 运行前请确认所需镜像已在本地存在或可从仓库拉取（其中 `schemabio/loligo:latest` 需自行构建）。
 

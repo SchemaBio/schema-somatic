@@ -53,6 +53,7 @@ workflow PairCancer {
         Directory cache_dir
         Directory schema_bundle
         File? bed
+        Boolean use_hg19_snv_resources = true
         File? germline_resource_vcf
         File? germline_resource_index
         File? pon_vcf
@@ -67,6 +68,7 @@ workflow PairCancer {
     Map[String, TaskRuntime] runtime_map = read_json(runtime_config)
     String ref_fasta_name = basename(fasta)
     File snv_filter_script = "scripts/filter_somatic_vcf.py"
+    File hotspot_script = "scripts/prepare_mskcc_hotspots.py"
     File sv_filter_script = "scripts/filter_loligo_vcf.py"
     File sv_report_script = "scripts/format_sv_report.py"
     File igh_regions_json = "data/igh_regions.json"
@@ -142,6 +144,8 @@ workflow PairCancer {
         hotspot_vcf = hotspot_vcf,
         hotspot_index = hotspot_index,
         filter_script = snv_filter_script,
+        hotspot_script = hotspot_script,
+        use_hg19_snv_resources = use_hg19_snv_resources,
         runtime_config = runtime_config
     }
 
