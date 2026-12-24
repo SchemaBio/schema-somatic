@@ -1,0 +1,21 @@
+{
+    "TumorOnlyCancer.prefix": "tumor",
+    "TumorOnlyCancer.read_1": "/mnt/data/test/tumor_R1.fq.gz",
+    "TumorOnlyCancer.read_2": "/mnt/data/test/tumor_R2.fq.gz",
+    "TumorOnlyCancer.umi_struct_1": null,
+    "TumorOnlyCancer.umi_struct_2": null,
+    "TumorOnlyCancer.fasta": "/mnt/data/database/Homo_sapiens.GRCh38.dna.primary_assembly.fa",
+    "TumorOnlyCancer.assembly": "GRCh38",
+    "TumorOnlyCancer.ref_dir": "/mnt/data/database",
+    "TumorOnlyCancer.cache_dir": "/mnt/data/database/vep",
+    "TumorOnlyCancer.schema_bundle": "/mnt/data/database/schema_bundle",
+    "TumorOnlyCancer.bed": "/mnt/data/database/panel.bed",
+    "TumorOnlyCancer.germline_resource_vcf": null,
+    "TumorOnlyCancer.germline_resource_index": null,
+    "TumorOnlyCancer.hotspot_vcf": null,
+    "TumorOnlyCancer.hotspot_index": null,
+    "TumorOnlyCancer.sv_pon_vcf": null,
+    "TumorOnlyCancer.cnvkit_reference": null,
+    "TumorOnlyCancer.ref_flat": null,
+    "TumorOnlyCancer.runtime_config": "/path/to/schema-somatic/conf/runtime.16C.json"
+}

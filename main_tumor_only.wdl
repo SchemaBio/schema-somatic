@@ -1,0 +1,155 @@
+version 1.2
+
+import "subworkflow/sub_bam.wdl" as SUBBAM
+import "subworkflow/sub_qc.wdl" as SUBQC
+import "subworkflow/sub_snv.wdl" as SUBSNV
+import "subworkflow/sub_sv.wdl" as SUBSV
+import "subworkflow/sub_cnv.wdl" as SUBCNV
+
+# 与 main_pair.wdl 对齐：统一封装肿瘤单样本核心产物路径与状态。
+struct TumorOnlyPipelineSummary {
+    String prefix
+    String status
+    String pipeline
+    String version
+    File tumor_bam
+    File tumor_bai
+    File? bed
+    File? tumor_qc
+    File snv_vcf
+    File snv_vcf_idx
+    File snv_annotated
+    File sv_vcf
+    File sv_vcf_idx
+    File sv_annotated
+    File cnv_raw
+    File cnv_segment
+    File cnv_bin
+}
+
+workflow TumorOnlyCancer {
+    input {
+        String prefix
+        File read_1
+        File read_2
+        String? umi_struct_1
+        String? umi_struct_2
+        String fasta
+        String assembly
+        Directory ref_dir
+        Directory cache_dir
+        Directory schema_bundle
+        File? bed
+        File? germline_resource_vcf
+        File? germline_resource_index
+        File? hotspot_vcf
+        File? hotspot_index
+        File? sv_pon_vcf
+        File? cnvkit_reference
+        File? ref_flat
+        File runtime_config = "conf/runtime.16C.json"
+    }
+
+    String ref_fasta_name = basename(fasta)
+    File snv_filter_script = "scripts/filter_somatic_vcf.py"
+    File sv_filter_script = "scripts/filter_loligo_vcf.py"
+
+    call SUBBAM.SubBam as SubBamTumor {
+        prefix = prefix,
+        read_1 = read_1,
+        read_2 = read_2,
+        umi_struct_1 = umi_struct_1,
+        umi_struct_2 = umi_struct_2,
+        fasta = ref_fasta_name,
+        ref_dir = ref_dir,
+        runtime_config = runtime_config
+    }
+
+    if (defined(bed)) {
+        call SUBQC.SubQC as SubQCTumor {
+            prefix = prefix,
+            bam = SubBamTumor.bam,
+            bai = SubBamTumor.bai,
+            bed = select_first([bed]),
+            json_report = SubBamTumor.fastq_report,
+            markdup_stats = SubBamTumor.stats,
+            assembly = assembly,
+            fasta = ref_fasta_name,
+            ref_dir = ref_dir,
+            runtime_config = runtime_config
+        }
+    }
+
+    # 单样本模式不传 normal_bam/normal_bai 和 SNV PoN（ProposeVariantsSingle，无 panel_of_normals 标签）
+    call SUBSNV.SubSNV as SubSNV {
+        prefix = prefix,
+        tumor_bam = SubBamTumor.bam,
+        tumor_bai = SubBamTumor.bai,
+        bed = bed,
+        fasta = ref_fasta_name,
+        assembly = assembly,
+        ref_dir = ref_dir,
+        cache_dir = cache_dir,
+        schema_bundle = schema_bundle,
+        germline_resource_vcf = germline_resource_vcf,
+        germline_resource_index = germline_resource_index,
+        hotspot_vcf = hotspot_vcf,
+        hotspot_index = hotspot_index,
+        filter_script = snv_filter_script,
+        runtime_config = runtime_config
+    }
+
+    # 单样本模式跳过 normal Loligo，可选传入 sv_pon_vcf 做背景过滤
+    call SUBSV.SubSV as SubSV {
+        prefix = prefix,
+        tumor_bam = SubBamTumor.bam,
+        tumor_bai = SubBamTumor.bai,
+        bed = bed,
+        fasta = ref_fasta_name,
+        assembly = assembly,
+        ref_dir = ref_dir,
+        cache_dir = cache_dir,
+        schema_bundle = schema_bundle,
+        pon_vcf = sv_pon_vcf,
+        filter_script = sv_filter_script,
+        runtime_config = runtime_config
+    }
+
+    # 单样本模式优先复用预建 cnvkit_reference，未提供时回退至 flat reference
+    call SUBCNV.SubCNV as SubCNV {
+        prefix = prefix,
+        tumor_bam = SubBamTumor.bam,
+        tumor_bai = SubBamTumor.bai,
+        bed = bed,
+        reference_cnn = cnvkit_reference,
+        ref_flat = ref_flat,
+        fasta = ref_fasta_name,
+        assembly = assembly,
+        ref_dir = ref_dir,
+        runtime_config = runtime_config
+    }
+
+    output {
+        File summary = write_json(
+            TumorOnlyPipelineSummary {
+                prefix: prefix,
+                status: "Success",
+                pipeline: "Cancer_TumorOnly",
+                version: "v0.0.1",
+                tumor_bam: SubBamTumor.bam,
+                tumor_bai: SubBamTumor.bai,
+                bed: bed,
+                tumor_qc: SubQCTumor.qc_report,
+                snv_vcf: SubSNV.filtered_vcf,
+                snv_vcf_idx: SubSNV.filtered_vcf_idx,
+                snv_annotated: SubSNV.annotated_vcf,
+                sv_vcf: SubSV.filtered_sv_vcf,
+                sv_vcf_idx: SubSV.filtered_sv_vcf_idx,
+                sv_annotated: SubSV.annotated_sv_vcf,
+                cnv_raw: SubCNV.cnv_ratios,
+                cnv_segment: SubCNV.cnv_segment_anno,
+                cnv_bin: SubCNV.cnv_bin_anno
+            }
+        )
+    }
+}
