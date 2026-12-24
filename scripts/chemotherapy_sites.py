@@ -11,8 +11,8 @@ import pysam.bcftools as bcftools
 def inspect_site(bam, fasta, site, build, work, min_depth):
     chrom = site["chrom"]
     pos = int(site[build])
-    ref, alt = site["ref"], site["alt"]
-    evidence = dict(status="no_coverage", depth=0, ref_reads=0, alt_reads=0, gt="./.")
+    ref, alt = site["ref"].upper(), site["alt"].upper()
+    evidence = dict(status="no_coverage", depth=0, ref_reads=0, alt_reads=0, gt="NA")
     chrom = chrom if chrom in fasta.references else "chr" + chrom
     if chrom not in fasta.references or fasta.fetch(chrom, pos - 1, pos).upper() != ref:
         raise ValueError(f"{build} reference mismatch at {site['rsid']} ({chrom}:{pos})")
@@ -29,8 +29,13 @@ def inspect_site(bam, fasta, site, build, work, min_depth):
         if record is None:
             return evidence
         sample = next(iter(record.samples.values()))
-        counts = dict(zip(record.alleles, sample["AD"]))
-        evidence.update(depth=sample["DP"], ref_reads=counts[ref], alt_reads=counts.get(alt, 0))
+        raw_alleles = record.alleles or ()
+        raw_ad = sample.get("AD") or ()
+        counts = {a.upper(): (c or 0) for a, c in zip(raw_alleles, raw_ad) if a is not None}
+        depth = sample.get("DP")
+        if depth is None:
+            depth = sum(counts.values())
+        evidence.update(depth=int(depth), ref_reads=counts.get(ref, 0), alt_reads=counts.get(alt, 0))
 
     if evidence["depth"] < min_depth:
         return dict(evidence, status="low_depth")
@@ -38,9 +43,10 @@ def inspect_site(bam, fasta, site, build, work, min_depth):
     with pysam.VariantFile(calls) as records:
         record = next(iter(records))
         sample = next(iter(record.samples.values()))
-        alleles = sample.alleles
-        if not alleles or any(a not in (ref, alt) for a in alleles):
+        raw_called = sample.alleles
+        if not raw_called or any(a is None or a.upper() not in (ref, alt) for a in raw_called):
             return dict(evidence, status="other_or_uncertain_genotype")
+        alleles = tuple(a.upper() for a in raw_called)
         copies = alleles.count(alt)
         if copies and (evidence["alt_reads"] < 3 or (sample.get("GQ") or 0) < 20):
             return dict(evidence, status="uncertain_genotype")
@@ -60,7 +66,7 @@ def interpret(evidence, site, role):
         return "位点级关联；须结合适用人群解读", site["efficacy_if_carrier"], toxicity
     if status == "reference":
         return "本位点未检出指定等位基因", "未判定", "未判定"
-    return "证据不足", "未判定", "未判定"
+    return "证据不足", "NA", "NA"
 
 
 def main():
@@ -83,7 +89,7 @@ def main():
             evidence = inspect_site(bam, fasta, site, args.assembly, Path(work), args.min_depth)
             note, efficacy, toxicity = interpret(evidence, site, args.role)
             if args.role == "tumor":
-                evidence["gt"] = "./."
+                evidence["gt"] = "NA"
                 if evidence["status"] in ("one_copy", "two_copies"):
                     evidence["status"] = "tumor_alt_detected"
             report.writerow(dict(site, **evidence, sample=args.sample, source_sample=args.role,

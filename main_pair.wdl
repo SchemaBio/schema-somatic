@@ -1,5 +1,7 @@
 version 1.2
 
+import "tasks/types.wdl"
+import "tasks/chemotherapy.wdl" as CHEMO
 import "subworkflow/sub_bam.wdl" as SUBBAM
 import "subworkflow/sub_qc.wdl" as SUBQC
 import "subworkflow/sub_snv.wdl" as SUBSNV
@@ -30,6 +32,7 @@ struct PairPipelineSummary {
     File cnv_raw
     File cnv_segment
     File cnv_bin
+    File chemotherapy_report
 }
 
 workflow PairCancer {
@@ -61,11 +64,14 @@ workflow PairCancer {
         File runtime_config = "conf/runtime.16C.json"
     }
 
+    Map[String, TaskRuntime] runtime_map = read_json(runtime_config)
     String ref_fasta_name = basename(fasta)
     File snv_filter_script = "scripts/filter_somatic_vcf.py"
     File sv_filter_script = "scripts/filter_loligo_vcf.py"
     File sv_report_script = "scripts/format_sv_report.py"
     File igh_regions_json = "data/igh_regions.json"
+    File chemo_script = "scripts/chemotherapy_sites.py"
+    File chemo_catalog = "data/chemotherapy_sites.tsv"
 
     call SUBBAM.SubBam as SubBamTumor {
         prefix = prefix,
@@ -174,6 +180,19 @@ workflow PairCancer {
         runtime_config = runtime_config
     }
 
+    call CHEMO.ChemotherapySites as ChemotherapySites {
+        prefix = normal,
+        role = "normal",
+        bam = SubBamNormal.bam,
+        bai = SubBamNormal.bai,
+        fasta = ref_fasta_name,
+        assembly = assembly,
+        ref_dir = ref_dir,
+        script = chemo_script,
+        catalog = chemo_catalog,
+        runtime_cfg = runtime_map["somatic"]
+    }
+
     output {
         File summary = write_json(
             PairPipelineSummary {
@@ -198,7 +217,8 @@ workflow PairCancer {
                 sv_report: SubSV.sv_report,
                 cnv_raw: SubCNV.cnv_ratios,
                 cnv_segment: SubCNV.cnv_segment_anno,
-                cnv_bin: SubCNV.cnv_bin_anno
+                cnv_bin: SubCNV.cnv_bin_anno,
+                chemotherapy_report: ChemotherapySites.report
             }
         )
     }
