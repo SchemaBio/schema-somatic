@@ -87,7 +87,7 @@ miniwdl run main_tumor_only.wdl \
 
 ## 运行镜像说明
 
-三个 `conf/runtime.*.json` 已清理为 **23 个在用键**，镜像标签统一使用 `:latest`（如 `schemabio/mapping:latest`、`schemabio/fgumi:latest`、`schemabio/gatk:latest`、`schemabio/propose_variants:latest`、`schemabio/whatshap:latest`、`schemabio/vep:latest`、`schemabio/loligo:latest`、`schemabio/cnvkit:latest`、`schemabio/cnvanno:latest`、`schemabio/somatic:latest`、`python:latest`）。
+三个 `conf/runtime.*.json` 已清理为 **23 个在用键**，镜像标签统一使用 `:latest`（如 `schemabio/mapping:latest`、`schemabio/fgumi:latest`、`schemabio/gatk:latest`、`schemabio/propose_variants:latest`、`schemabio/whatshap:latest`、`schemabio/vep:latest`、`schemabio/loligo:latest`、`schemabio/cnvkit:latest`、`schemabio/cnvanno:latest`、`schemabio/somatic:latest`）。
 
 运行前请确认所需镜像已在本地存在或可从仓库拉取（其中 `schemabio/loligo:latest` 需自行构建）。
 

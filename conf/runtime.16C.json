@@ -6,28 +6,28 @@
         "__comment__": "通用兜底（FixBed/TargetBed/QCReport/MTReport/MEIReport/STRReport/ROHReport/UPD/CNVGene/CNVRegion 等单线程脚本）"
     },
     "QCReport": {
-        "container": "python:latest",
+        "container": "schemabio/somatic:latest",
         "cpu": 1,
         "memory": "2 GiB",
-        "__comment__": "PreQC 汇总脚本当前为内联 Python，暂使用 python:3.12-slim；后续迁入 schemabio/somatic 镜像后可移除或切换"
+        "__comment__": "PreQC 汇总脚本（内联 Python，使用 schemabio/somatic 内置 Python 3）"
     },
     "SplitVcf": {
-        "container": "schemabio/whatshap:latest",
+        "container": "schemabio/somatic:latest",
         "cpu": 1,
         "memory": "4 GiB",
-        "__comment__": "按染色体串行 bcftools view/index 拆分（暂复用 whatshap:2.8 内置 bcftools，后续迁入 schemabio/somatic 后可切换）"
+        "__comment__": "按染色体串行 bcftools view/index 拆分"
     },
     "UniversalMergeVcfs": {
-        "container": "schemabio/whatshap:latest",
+        "container": "schemabio/somatic:latest",
         "cpu": 2,
         "memory": "8 GiB",
-        "__comment__": "流式合并 VCF（暂复用 whatshap:2.8 内置 bcftools，后续迁入 schemabio/somatic 后可切换）"
+        "__comment__": "流式合并 VCF（bcftools view/concat）"
     },
     "FilterSomaticVcf": {
-        "container": "schemabio/whatshap:latest",
+        "container": "schemabio/somatic:latest",
         "cpu": 1,
         "memory": "4 GiB",
-        "__comment__": "filter_somatic_vcf.py + bgzip/tabix（暂复用 whatshap:2.8 内置 Python3 与 tabix）"
+        "__comment__": "filter_somatic_vcf.py + bgzip/tabix"
     },
     "Fastp": {
         "container": "schemabio/mapping:latest",
@@ -95,10 +95,10 @@
         "__comment__": "pzweuj/Loligo 静态二进制（待构建为 schemabio/loligo:latest）"
     },
     "FilterLoligoVcf": {
-        "container": "schemabio/whatshap:latest",
+        "container": "schemabio/somatic:latest",
         "cpu": 1,
         "memory": "4 GiB",
-        "__comment__": "filter_loligo_vcf.py + bgzip/tabix（暂复用 whatshap:2.8 内置 Python3 与 tabix）"
+        "__comment__": "filter_loligo_vcf.py + bgzip/tabix"
     },
     "CNVKit": {
         "container": "schemabio/cnvkit:latest",
