@@ -1,0 +1,39 @@
+# Local test data & run outputs
+test/
+scripts/test/
+
+# WDL / miniwdl / Cromwell runtime artifacts
+_LAST
+_LAST/
+miniwdl_run_*/
+miniwdl_cache/
+call-*/
+cromwell-executions/
+cromwell-workflow-logs/
+outputs.json
+workflow.log
+*.miniwdl.log
+
+# Large bioinformatics artifacts (e.g. downloaded Gencode BEDs or raw reads/alignments)
+Gencode.GRCh37.cnvkit.target.bed
+Gencode.GRCh38.cnvkit.target.bed
+*.fq.gz
+*.fastq.gz
+*.bam
+*.bai
+*.cram
+*.crai
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Editors / OS / local agent state
+.vscode/
+.idea/
+.claude/
+.DS_Store
+Thumbs.db
