@@ -262,7 +262,7 @@ task FilterSomaticVcf {
     }
 }
 
-# 对 Loligo v0.0.1 SV/融合断点 VCF 按 EVENT 维度进行一致性过滤打标
+# 对 Loligo SV/融合断点 VCF 按 EVENT 维度进行过滤标签合并，并导出 PASS 子集供 VepSV 加速注释
 task FilterLoligoVcf {
     input {
         String prefix
@@ -270,14 +270,19 @@ task FilterLoligoVcf {
         File filter_script
         File? normal_vcf
         File? pon_vcf
+        String filter_mode = "auto"
         Int match_dist = 50
         Int min_uniq_frag = 4
+        Int min_exact_support = 3
+        Int min_paired_pe = 2
         Int min_pe_only = 5
         Int min_clip_only = 6
+        Int min_depth = 10
         Float min_af = 0.005
         Float min_mean_mapq = 20.0
         Float max_ambig_frac = 0.5
-        Int min_sv_size = 50
+        Int min_sv_size = 100
+        Int min_imprecise_sv_size = 1000
         Float max_dup_frac = 0.85
         Boolean keep_single_breakends = false
         TaskRuntime runtime_cfg
@@ -289,14 +294,20 @@ task FilterLoligoVcf {
         args=(
             -i "~{tumor_vcf}"
             -o "~{prefix}.sv.filtered.vcf"
+            --pass-output "~{prefix}.sv.pass.vcf"
+            --mode "~{filter_mode}"
             --match-dist ~{match_dist}
             --min-uniq-frag ~{min_uniq_frag}
+            --min-exact-support ~{min_exact_support}
+            --min-paired-pe ~{min_paired_pe}
             --min-pe-only ~{min_pe_only}
             --min-clip-only ~{min_clip_only}
+            --min-depth ~{min_depth}
             --min-af ~{min_af}
             --min-mean-mapq ~{min_mean_mapq}
             --max-ambig-frac ~{max_ambig_frac}
             --min-sv-size ~{min_sv_size}
+            --min-imprecise-sv-size ~{min_imprecise_sv_size}
             --max-dup-frac ~{max_dup_frac}
             --summary "~{prefix}.sv.filter_summary.json"
         )
@@ -318,12 +329,67 @@ task FilterLoligoVcf {
         python3 "~{filter_script}" "${args[@]}"
         bgzip -f "~{prefix}.sv.filtered.vcf"
         tabix -f -p vcf "~{prefix}.sv.filtered.vcf.gz"
+        bgzip -f "~{prefix}.sv.pass.vcf"
+        tabix -f -p vcf "~{prefix}.sv.pass.vcf.gz"
     >>>
 
     output {
         File filtered_vcf = "~{prefix}.sv.filtered.vcf.gz"
         File filtered_vcf_idx = "~{prefix}.sv.filtered.vcf.gz.tbi"
+        File pass_vcf = "~{prefix}.sv.pass.vcf.gz"
+        File pass_vcf_idx = "~{prefix}.sv.pass.vcf.gz.tbi"
         File filter_summary = "~{prefix}.sv.filter_summary.json"
+    }
+
+    requirements {
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
+    }
+}
+
+# 将 VepSV 注释后的 VCF 按 EVENT 聚合为单行可读的 SV/融合报告表（含 5'->3' 方向、读码框、互惠与 IGH 增强子劫持注释）
+task FormatSvReport {
+    input {
+        String prefix
+        File vcf
+        File report_script
+        File? igh_regions_json
+        Directory? schema_bundle
+        String assembly = "GRCh37"
+        Int reciprocal_dist = 50
+        TaskRuntime runtime_cfg
+    }
+
+    Map[String, String] assembly_map = {
+        "GRCh38": "hg38",
+        "GRCh37": "hg19"
+    }
+    String? resolved_db_prefix = if contains_key(assembly_map, assembly) then assembly_map[assembly] else None
+    String db_prefix = select_first([resolved_db_prefix, "unknown"])
+    String? refseq_gtf = if defined(schema_bundle) && db_prefix != "unknown" then join_paths(select_first([schema_bundle]), "~{db_prefix}.ncbiRefSeq.gtf.gz") else None
+
+    command <<<
+        set -euo pipefail
+        args=(
+            -i "~{vcf}"
+            -o "~{prefix}.sv.anno.tsv"
+            --assembly "~{assembly}"
+            --reciprocal-dist ~{reciprocal_dist}
+        )
+        gtf_file="~{select_first([refseq_gtf, ""])}"
+        if [ -n "$gtf_file" ] && [ -f "$gtf_file" ]; then
+            args+=(--gtf "$gtf_file")
+        fi
+        igh_file="~{select_first([igh_regions_json, ""])}"
+        if [ -n "$igh_file" ] && [ -f "$igh_file" ]; then
+            args+=(--igh-regions "$igh_file")
+        fi
+        python3 "~{report_script}" "${args[@]}"
+    >>>
+
+    output {
+        File sv_report = "~{prefix}.sv.anno.tsv"
     }
 
     requirements {

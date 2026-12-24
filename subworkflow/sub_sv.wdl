@@ -21,6 +21,9 @@ workflow SubSV {
         Directory? schema_bundle
         File? pon_vcf
         File filter_script
+        File report_script
+        File? igh_regions_json
+        String filter_mode = "auto"
         String pe_mode = "hybrid"
         Boolean no_single_breakends = true
         Boolean symbolic_sv = false
@@ -74,13 +77,15 @@ workflow SubSV {
         normal_vcf = LoligoNormal.vcf,
         pon_vcf = pon_vcf,
         filter_script = filter_script,
+        filter_mode = filter_mode,
         keep_single_breakends = !no_single_breakends,
         runtime_cfg = filter_rt
     }
 
+    # 仅将 PASS 事件传入 VepSV 加速注释；完整软过滤 VCF 仍保留在 filtered_sv_vcf 供复核
     call VEP.VepSV as AnnotateSvVep {
         prefix = prefix,
-        vcf = FilterLoligoVcf.filtered_vcf,
+        vcf = FilterLoligoVcf.pass_vcf,
         cache_dir = cache_dir,
         schema_bundle = schema_bundle,
         assembly = assembly,
@@ -91,12 +96,25 @@ workflow SubSV {
         runtime_cfg = vep_rt
     }
 
+    call SOMATIC.FormatSvReport as FormatSvReport {
+        prefix = prefix,
+        vcf = AnnotateSvVep.out_vcf,
+        report_script = report_script,
+        igh_regions_json = igh_regions_json,
+        schema_bundle = schema_bundle,
+        assembly = assembly,
+        runtime_cfg = runtime_map["somatic"]
+    }
+
     output {
         File raw_sv_vcf = LoligoTumor.vcf
         File? normal_sv_vcf = LoligoNormal.vcf
         File filtered_sv_vcf = FilterLoligoVcf.filtered_vcf
         File filtered_sv_vcf_idx = FilterLoligoVcf.filtered_vcf_idx
+        File pass_sv_vcf = FilterLoligoVcf.pass_vcf
+        File pass_sv_vcf_idx = FilterLoligoVcf.pass_vcf_idx
         File sv_filter_summary = FilterLoligoVcf.filter_summary
         File annotated_sv_vcf = AnnotateSvVep.out_vcf
+        File sv_report = FormatSvReport.sv_report
     }
 }

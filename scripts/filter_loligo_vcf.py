@@ -35,10 +35,11 @@ FILTER_DESCRIPTIONS: Dict[str, str] = {
     "BUDGET_EXCEEDED": "Candidate cluster reached Loligo deterministic work budget limit",
     "panel_of_normals": "Breakpoint matches a recurrent artifact in Panel of Normals",
     "germline": "Breakpoint matches a candidate observed in the matched normal sample",
-    "low_support": "Insufficient unique non-duplicate supporting fragments",
+    "low_support": "Insufficient supporting fragments (UNIQ_FRAG, SR+CIGAR, PE, or SC)",
+    "low_depth": "Minimum breakend read depth min(DEPTH_A,DEPTH_B) below threshold",
     "low_af": "Approximate allele fraction AF=UNIQ_FRAG/max(DEPTH_A,DEPTH_B) below threshold",
     "low_mapq": "Low mean mapping quality or LOW_MAPQ technical flag",
-    "ambiguous_mapping": "High fraction of ambiguous/multi-mapping fragments or AMBIGUOUS_MAPPING flag",
+    "ambiguous_mapping": "High fraction of ambiguous/multi-mapping fragments (AMBIG_FRAG/UNIQ_FRAG)",
     "unpaired_breakend": "Unresolved single-end breakend (CLIP_ONLY or UNRESOLVED)",
     "short_event": "Intra-chromosomal SV span/length below minimum threshold",
     "high_dup_ratio": "Duplicate fragment fraction exceeds threshold",
@@ -205,17 +206,37 @@ def active_filter_names(
     has_pon: bool,
     has_normal: bool,
     filter_single_breakends: bool,
+    include_single_sample: bool,
 ) -> List[str]:
     names = ["BUDGET_EXCEEDED"]
     if has_pon:
         names.append("panel_of_normals")
     if has_normal:
         names.append("germline")
-    names.extend(["low_support", "low_af", "low_mapq", "ambiguous_mapping"])
-    if filter_single_breakends:
-        names.append("unpaired_breakend")
-    names.extend(["short_event", "high_dup_ratio"])
+    if include_single_sample:
+        names.extend(["low_support", "low_depth", "low_af", "low_mapq", "ambiguous_mapping"])
+        if filter_single_breakends:
+            names.append("unpaired_breakend")
+        names.extend(["short_event", "high_dup_ratio"])
     return names
+
+
+def event_span_bp(
+    chrom: str,
+    pos: int,
+    alt: str,
+    info_vals: Dict[str, str],
+) -> Optional[int]:
+    """Return intra-chromosomal event span/length in bp, or None for inter-chromosomal/single breakends."""
+    svtype = info_vals.get("SVTYPE", "")
+    svlen = parse_int(info_vals.get("SVLEN"))
+    if svlen is not None and svtype in {"DEL", "DUP", "INV", "INS"}:
+        return abs(svlen)
+    if svtype == "BND":
+        mate = parse_bnd_alt(alt)
+        if mate is not None and mate[0] == chrom:
+            return abs(mate[1] - pos)
+    return None
 
 
 def evaluate_record(
@@ -228,32 +249,59 @@ def evaluate_record(
     args: argparse.Namespace,
     pon_index: Optional[BreakpointIndex],
     normal_index: Optional[BreakpointIndex],
+    apply_single_sample: bool,
 ) -> List[str]:
     tags: List[str] = []
     tech_flags = parse_csv_set(info_vals.get("TECH_FLAGS"))
-    raw_filters = {tok.strip() for tok in raw_filter.split(";") if tok.strip() and tok.strip() not in {".", "PASS"}}
+    methods = parse_csv_set(info_vals.get("METHODS"))
+    raw_filters = [tok.strip() for tok in raw_filter.split(";") if tok.strip() and tok.strip() not in {".", "PASS"}]
 
-    if "BUDGET_EXCEEDED" in raw_filters or "BUDGET_EXCEEDED" in tech_flags:
+    # Preserve pre-existing non-PASS FILTER tags (e.g., from Loligo built-in soft-filtering).
+    for tok in raw_filters:
+        if tok not in tags:
+            tags.append(tok)
+
+    if "BUDGET_EXCEEDED" in tech_flags and "BUDGET_EXCEEDED" not in tags:
         tags.append("BUDGET_EXCEEDED")
 
     if pon_index is not None and pon_index.matches(chrom, pos, alt, info_vals):
-        tags.append("panel_of_normals")
+        if "panel_of_normals" not in tags:
+            tags.append("panel_of_normals")
 
     if normal_index is not None and normal_index.matches(chrom, pos, alt, info_vals):
-        tags.append("germline")
+        if "germline" not in tags:
+            tags.append("germline")
+
+    if not apply_single_sample:
+        return tags
 
     uniq_frag = parse_int(info_vals.get("UNIQ_FRAG"))
+    sr = parse_int(info_vals.get("SR")) or 0
+    cigar = parse_int(info_vals.get("CIGAR")) or 0
     pe = parse_int(info_vals.get("PE")) or 0
     sc = parse_int(info_vals.get("SC")) or 0
     is_pair_only = "PAIR_ONLY" in tech_flags
     is_clip_only = "CLIP_ONLY" in tech_flags
-    if uniq_frag is not None:
-        if uniq_frag < args.min_uniq_frag:
+    is_imprecise = "IMPRECISE" in info_flags
+    is_clip_pe_rescue = "clip_pe_rescue" in methods
+
+    if uniq_frag is not None and uniq_frag < args.min_uniq_frag:
+        tags.append("low_support")
+    elif is_clip_only:
+        if sc < args.min_clip_only:
             tags.append("low_support")
-        elif is_pair_only and pe < args.min_pe_only:
+    elif is_pair_only or is_imprecise:
+        if pe < args.min_pe_only or (is_clip_pe_rescue and sc < args.min_clip_only):
             tags.append("low_support")
-        elif is_clip_only and sc < args.min_clip_only:
+    else:
+        # Exact paired breakpoint: require both split/CIGAR and discordant-pair evidence.
+        if (sr + cigar) < args.min_exact_support or pe < args.min_paired_pe:
             tags.append("low_support")
+
+    depth_a = parse_int(info_vals.get("DEPTH_A"))
+    depth_b = parse_int(info_vals.get("DEPTH_B"))
+    if depth_a is not None and depth_b is not None and min(depth_a, depth_b) < args.min_depth:
+        tags.append("low_depth")
 
     af = parse_float(info_vals.get("AF"))
     if af is not None and af < args.min_af:
@@ -263,25 +311,20 @@ def evaluate_record(
     if "LOW_MAPQ" in tech_flags or (mean_mapq is not None and mean_mapq < args.min_mean_mapq):
         tags.append("low_mapq")
 
+    # Loligo sets TECH_FLAGS=AMBIGUOUS_MAPPING whenever any SA:Z/secondary fragment exists
+    # (AMBIG_FRAG often equals SR on genuine split-read fusions), so filter strictly by ratio.
     ambig_frag = parse_int(info_vals.get("AMBIG_FRAG")) or 0
-    if "AMBIGUOUS_MAPPING" in tech_flags or (
-        uniq_frag is not None and uniq_frag > 0 and (ambig_frag / uniq_frag) > args.max_ambig_frac
-    ):
+    if uniq_frag is not None and uniq_frag > 0 and (ambig_frag / uniq_frag) > args.max_ambig_frac:
         tags.append("ambiguous_mapping")
 
     if args.filter_single_breakends and (is_clip_only or "UNRESOLVED" in tech_flags):
         tags.append("unpaired_breakend")
 
-    svtype = info_vals.get("SVTYPE", "")
-    svlen = parse_int(info_vals.get("SVLEN"))
-    if svlen is not None and svtype in {"DEL", "DUP", "INV", "INS"} and abs(svlen) < args.min_sv_size:
-        tags.append("short_event")
-    elif svtype == "BND":
-        mate = parse_bnd_alt(alt)
-        eventtype = info_vals.get("EVENTTYPE", "")
-        if mate is not None and mate[0] == chrom and eventtype in {"DEL", "DUP", "INV"}:
-            if abs(mate[1] - pos) < args.min_sv_size:
-                tags.append("short_event")
+    span = event_span_bp(chrom, pos, alt, info_vals)
+    if span is not None:
+        min_span = args.min_imprecise_sv_size if (is_imprecise or is_pair_only) else args.min_sv_size
+        if span < min_span:
+            tags.append("short_event")
 
     dup_frag = parse_int(info_vals.get("DUP_FRAG")) or 0
     if uniq_frag is not None and dup_frag > 0:
@@ -294,20 +337,40 @@ def evaluate_record(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Assign event-consistent FILTER tags to Loligo v0.0.1 SV/fusion VCF."
+        description="Assign event-consistent FILTER tags to Loligo SV/fusion VCF."
     )
     parser.add_argument("-i", "--input", required=True, type=Path, help="Input Loligo VCF (.vcf/.vcf.gz/.vcf.bgz)")
     parser.add_argument("-o", "--output", required=True, type=Path, help="Output filtered VCF (.vcf/.vcf.gz)")
+    parser.add_argument("--pass-output", type=Path, help="Optional PASS-only VCF output path (to accelerate VepSV)")
+    parser.add_argument(
+        "--mode",
+        choices=("auto", "merge", "full"),
+        default="auto",
+        help=(
+            "merge: preserve Loligo built-in soft FILTER tags and only append germline/panel_of_normals; "
+            "full: also apply single-sample soft-filter rules; "
+            "auto: use merge when header declares built-in soft-filter tags, else full (default: auto)"
+        ),
+    )
     parser.add_argument("--normal-vcf", type=Path, help="Matched normal Loligo VCF for germline tagging")
     parser.add_argument("--pon-vcf", type=Path, help="Panel-of-Normals SV VCF for panel_of_normals tagging")
     parser.add_argument("--match-dist", type=int, default=50, help="Breakpoint matching tolerance in bp (default: 50)")
     parser.add_argument("--min-uniq-frag", type=int, default=4, help="Min UNIQ_FRAG support (default: 4)")
-    parser.add_argument("--min-pe-only", type=int, default=5, help="Min PE support for PAIR_ONLY events (default: 5)")
-    parser.add_argument("--min-clip-only", type=int, default=6, help="Min SC support for CLIP_ONLY events (default: 6)")
+    parser.add_argument("--min-exact-support", type=int, default=3, help="Min SR+CIGAR support for exact paired events (default: 3)")
+    parser.add_argument("--min-paired-pe", type=int, default=2, help="Min PE support for exact paired events (default: 2)")
+    parser.add_argument("--min-pe-only", type=int, default=5, help="Min PE support for PAIR_ONLY/IMPRECISE events (default: 5)")
+    parser.add_argument("--min-clip-only", type=int, default=6, help="Min SC support for CLIP_ONLY/clip_pe_rescue events (default: 6)")
+    parser.add_argument("--min-depth", type=int, default=10, help="Min breakend depth min(DEPTH_A,DEPTH_B) (default: 10)")
     parser.add_argument("--min-af", type=float, default=0.005, help="Min AF=UNIQ_FRAG/max(DEPTH_A,DEPTH_B) (default: 0.005)")
     parser.add_argument("--min-mean-mapq", type=float, default=20.0, help="Min MEAN_MAPQ (default: 20.0)")
     parser.add_argument("--max-ambig-frac", type=float, default=0.5, help="Max AMBIG_FRAG/UNIQ_FRAG ratio (default: 0.5)")
-    parser.add_argument("--min-sv-size", type=int, default=50, help="Min intra-chromosomal SV size in bp (default: 50)")
+    parser.add_argument("--min-sv-size", type=int, default=100, help="Min intra-chromosomal SV size in bp for exact events (default: 100)")
+    parser.add_argument(
+        "--min-imprecise-sv-size",
+        type=int,
+        default=1000,
+        help="Min intra-chromosomal SV size in bp for IMPRECISE/PAIR_ONLY events (default: 1000)",
+    )
     parser.add_argument("--max-dup-frac", type=float, default=0.85, help="Max DUP_FRAG/(UNIQ_FRAG+DUP_FRAG) ratio (default: 0.85)")
     parser.add_argument(
         "--keep-single-breakends",
@@ -334,19 +397,10 @@ def main() -> None:
         normal_index = BreakpointIndex(args.match_dist)
         normal_index.add_vcf(args.normal_vcf)
 
-    enabled_filters = active_filter_names(
-        has_pon=pon_index is not None,
-        has_normal=normal_index is not None,
-        filter_single_breakends=args.filter_single_breakends,
-    )
-    filter_order = {name: idx for idx, name in enumerate(enabled_filters)}
-
     header_lines: List[str] = []
     chrom_line: Optional[str] = None
     existing_filter_ids: Set[str] = set()
-    records: List[List[str]] = []
-    event_tags: Dict[str, Set[str]] = defaultdict(set)
-    record_event_keys: List[str] = []
+    raw_records: List[List[str]] = []
 
     with open_text_read(args.input) as fin:
         for raw_line in fin:
@@ -365,33 +419,71 @@ def main() -> None:
             cols = stripped.split("\t")
             if len(cols) < 8:
                 continue
-            chrom = cols[0]
-            pos = int(cols[1])
-            rec_id = cols[2]
-            alt = cols[4].split(",", 1)[0]
-            raw_filter = cols[6]
-            info_flags, info_vals = parse_info(cols[7])
+            raw_records.append(cols)
 
-            tags = evaluate_record(
-                chrom=chrom,
-                pos=pos,
-                alt=alt,
-                raw_filter=raw_filter,
-                info_flags=info_flags,
-                info_vals=info_vals,
-                args=args,
-                pon_index=pon_index,
-                normal_index=normal_index,
-            )
-            ev_key = info_vals.get("EVENT") or (rec_id if rec_id != "." else f"{chrom}:{pos}:{alt}")
-            event_tags[ev_key].update(tags)
-            record_event_keys.append(ev_key)
-            records.append(cols)
+    has_builtin_soft_filter = "PASS" in existing_filter_ids and "low_support" in existing_filter_ids
+    if args.mode == "merge":
+        apply_single_sample = False
+    elif args.mode == "full":
+        apply_single_sample = True
+    else:
+        apply_single_sample = not has_builtin_soft_filter
+
+    enabled_filters = active_filter_names(
+        has_pon=pon_index is not None,
+        has_normal=normal_index is not None,
+        filter_single_breakends=args.filter_single_breakends,
+        include_single_sample=apply_single_sample,
+    )
+    canonical_order = [
+        "BUDGET_EXCEEDED",
+        "panel_of_normals",
+        "germline",
+        "low_support",
+        "low_depth",
+        "low_af",
+        "low_mapq",
+        "ambiguous_mapping",
+        "unpaired_breakend",
+        "short_event",
+        "high_dup_ratio",
+    ]
+    filter_order = {name: idx for idx, name in enumerate(canonical_order)}
+
+    records: List[List[str]] = []
+    event_tags: Dict[str, Set[str]] = defaultdict(set)
+    record_event_keys: List[str] = []
+
+    for cols in raw_records:
+        chrom = cols[0]
+        pos = int(cols[1])
+        rec_id = cols[2]
+        alt = cols[4].split(",", 1)[0]
+        raw_filter = cols[6]
+        info_flags, info_vals = parse_info(cols[7])
+
+        tags = evaluate_record(
+            chrom=chrom,
+            pos=pos,
+            alt=alt,
+            raw_filter=raw_filter,
+            info_flags=info_flags,
+            info_vals=info_vals,
+            args=args,
+            pon_index=pon_index,
+            normal_index=normal_index,
+            apply_single_sample=apply_single_sample,
+        )
+        ev_key = info_vals.get("EVENT") or (rec_id if rec_id != "." else f"{chrom}:{pos}:{alt}")
+        event_tags[ev_key].update(tags)
+        record_event_keys.append(ev_key)
+        records.append(cols)
 
     total_records = len(records)
     pass_records = 0
     tag_counts: Counter[str] = Counter()
     event_pass_counts: Dict[str, bool] = {}
+    pass_lines: List[str] = []
 
     with open_text_write(args.output) as fout:
         for line in header_lines:
@@ -405,23 +497,45 @@ def main() -> None:
             fout.write(chrom_line)
 
         for cols, ev_key in zip(records, record_event_keys):
-            ordered = sorted(event_tags[ev_key], key=lambda t: filter_order.get(t, 999))
+            ordered = sorted(event_tags[ev_key], key=lambda t: (filter_order.get(t, 999), t))
             if not ordered:
                 cols[6] = "PASS"
                 pass_records += 1
                 event_pass_counts[ev_key] = True
+                line_out = "\t".join(cols) + "\n"
+                if args.pass_output is not None:
+                    pass_lines.append(line_out)
             else:
                 cols[6] = ";".join(ordered)
                 event_pass_counts[ev_key] = False
                 for t in ordered:
                     tag_counts[t] += 1
-            fout.write("\t".join(cols) + "\n")
+                line_out = "\t".join(cols) + "\n"
+            fout.write(line_out)
+
+    if args.pass_output is not None:
+        with open_text_write(args.pass_output) as fpass:
+            for line in header_lines:
+                fpass.write(line)
+            if "PASS" not in existing_filter_ids:
+                fpass.write('##FILTER=<ID=PASS,Description="All filters passed">\n')
+            for fname in enabled_filters:
+                if fname not in existing_filter_ids:
+                    fpass.write(f'##FILTER=<ID={fname},Description="{FILTER_DESCRIPTIONS[fname]}">\n')
+            if chrom_line is not None:
+                fpass.write(chrom_line)
+            for line_out in pass_lines:
+                fpass.write(line_out)
 
     if args.summary:
         args.summary.parent.mkdir(parents=True, exist_ok=True)
         total_events = len(event_pass_counts)
         pass_events = sum(1 for ok in event_pass_counts.values() if ok)
+        summary_tags = sorted(set(enabled_filters) | set(tag_counts.keys()), key=lambda t: (filter_order.get(t, 999), t))
         summary_data = {
+            "mode_requested": args.mode,
+            "mode_effective": "full" if apply_single_sample else "merge",
+            "has_builtin_soft_filter": has_builtin_soft_filter,
             "total_records": total_records,
             "pass_records": pass_records,
             "filtered_records": total_records - pass_records,
@@ -431,7 +545,7 @@ def main() -> None:
             "has_normal_vcf": normal_index is not None,
             "has_pon_vcf": pon_index is not None,
             "enabled_filters": enabled_filters,
-            "tag_counts": {k: tag_counts.get(k, 0) for k in enabled_filters},
+            "tag_counts": {k: tag_counts.get(k, 0) for k in summary_tags},
         }
         args.summary.write_text(json.dumps(summary_data, indent=2) + "\n", encoding="utf-8")
 

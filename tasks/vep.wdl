@@ -121,11 +121,40 @@ task VepSV {
             exit 0
         fi
 
+        vep_cache_dir="~{cache_dir}"
+        rw_cache_tmp=""
+        cleanup_rw_cache() {
+            if [ -n "$rw_cache_tmp" ] && [ -d "$rw_cache_tmp" ]; then
+                rm -rf "$rw_cache_tmp"
+            fi
+        }
+        trap cleanup_rw_cache EXIT
+
+        # --nearest 首次运行需在缓存目录写入 transcript_gene_tss.txt；若缓存只读且索引缺失，
+        # 则用软链构建临时可写镜像目录（仅落盘索引文件，不拷贝缓存数据）。
+        shopt -s nullglob
+        cache_matches=("~{cache_dir}/homo_sapiens_merged/"*"_~{assembly}")
+        shopt -u nullglob
+        if [ "${#cache_matches[@]}" -eq 1 ]; then
+            ver_dir="${cache_matches[0]}"
+            tree_file="${ver_dir}/transcript_gene_tss.txt"
+            if [ ! -s "$tree_file" ] && [ ! -w "$ver_dir" ]; then
+                rw_cache_tmp="$(pwd)/vep_cache_rw"
+                rw_ver_dir="${rw_cache_tmp}/homo_sapiens_merged/$(basename "$ver_dir")"
+                echo "[INFO] VEP cache is read-only and missing transcript_gene_tss.txt; building temporary writable symlink mirror at $rw_ver_dir" >&2
+                mkdir -p "$rw_ver_dir"
+                for entry in "$ver_dir"/*; do
+                    ln -s "$entry" "$rw_ver_dir/"
+                done
+                vep_cache_dir="$rw_cache_tmp"
+            fi
+        fi
+
         fields="Uploaded_variation,Location,REF_ALLELE,Allele,UPLOADED_ALLELE,Consequence,IMPACT,SYMBOL,HGNC_ID,Feature,Feature_type,BIOTYPE,CANONICAL,MANE_SELECT,STRAND,EXON,INTRON,DOMAINS,DISTANCE,NEAREST,OverlapBP,OverlapPC"
 
         args=(
             --offline --cache
-            --dir_cache "~{cache_dir}" --merged
+            --dir_cache "$vep_cache_dir" --merged
             --force_overwrite --no_stats --fork ~{runtime_cfg.cpu}
             -i "~{vcf}" -o "~{prefix}.sv.vep.vcf"
             --format vcf --vcf

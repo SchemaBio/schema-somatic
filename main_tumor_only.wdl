@@ -22,6 +22,7 @@ struct TumorOnlyPipelineSummary {
     File sv_vcf
     File sv_vcf_idx
     File sv_annotated
+    File sv_report
     File cnv_raw
     File cnv_segment
     File cnv_bin
@@ -53,6 +54,8 @@ workflow TumorOnlyCancer {
     String ref_fasta_name = basename(fasta)
     File snv_filter_script = "scripts/filter_somatic_vcf.py"
     File sv_filter_script = "scripts/filter_loligo_vcf.py"
+    File sv_report_script = "scripts/format_sv_report.py"
+    File igh_regions_json = "data/igh_regions.json"
 
     call SUBBAM.SubBam as SubBamTumor {
         prefix = prefix,
@@ -112,6 +115,8 @@ workflow TumorOnlyCancer {
         schema_bundle = schema_bundle,
         pon_vcf = sv_pon_vcf,
         filter_script = sv_filter_script,
+        report_script = sv_report_script,
+        igh_regions_json = igh_regions_json,
         runtime_config = runtime_config
     }
 
@@ -146,6 +151,7 @@ workflow TumorOnlyCancer {
                 sv_vcf: SubSV.filtered_sv_vcf,
                 sv_vcf_idx: SubSV.filtered_sv_vcf_idx,
                 sv_annotated: SubSV.annotated_sv_vcf,
+                sv_report: SubSV.sv_report,
                 cnv_raw: SubCNV.cnv_ratios,
                 cnv_segment: SubCNV.cnv_segment_anno,
                 cnv_bin: SubCNV.cnv_bin_anno

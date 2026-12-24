@@ -1,0 +1,153 @@
+{
+  "__comment__": "IGH enhancer-hijacking locus and partner breakpoint radii derived from ManeLoca (CDS bounds excluding UTR) plus literature extensions (COSMIC/dbVAR). Coordinates are 1-based inclusive.",
+  "GRCh37": {
+    "igh": {
+      "chrom": "14",
+      "start": 106052774,
+      "end": 107288051
+    },
+    "partners": [
+      {
+        "name": "CCND1",
+        "chrom": "11",
+        "strand": "+",
+        "regions": [
+          {"label": "CCND1_upstream", "start": 69256082, "end": 69456081},
+          {"label": "CCND1_body", "start": 69456082, "end": 69466050},
+          {"label": "CCND1_downstream", "start": 69466051, "end": 69476050}
+        ]
+      },
+      {
+        "name": "MYC",
+        "chrom": "8",
+        "strand": "+",
+        "regions": [
+          {"label": "MYC_upstream", "start": 128598840, "end": 128748839},
+          {"label": "MYC_body", "start": 128748840, "end": 128753204},
+          {"label": "MYC_downstream", "start": 128753205, "end": 128853204}
+        ]
+      },
+      {
+        "name": "BCL2",
+        "chrom": "18",
+        "strand": "-",
+        "regions": [
+          {"label": "BCL2_downstream", "start": 60695858, "end": 60795857},
+          {"label": "BCL2_body", "start": 60795858, "end": 60987002},
+          {"label": "BCL2_upstream", "start": 60987003, "end": 61037002}
+        ]
+      },
+      {
+        "name": "FGFR3/NSD2",
+        "chrom": "4",
+        "strand": "both",
+        "regions": [
+          {"label": "FGFR3/NSD2_intergenic", "start": 1808989, "end": 1873120}
+        ]
+      },
+      {
+        "name": "BCL6",
+        "chrom": "3",
+        "strand": "-",
+        "regions": [
+          {"label": "BCL6_upstream", "start": 187463256, "end": 187563256}
+        ]
+      },
+      {
+        "name": "MAF",
+        "chrom": "16",
+        "strand": "-",
+        "regions": [
+          {"label": "MAF_downstream", "start": 79608357, "end": 79628356},
+          {"label": "MAF_body", "start": 79628357, "end": 79633799},
+          {"label": "MAF_upstream", "start": 79633800, "end": 79833799}
+        ]
+      },
+      {
+        "name": "MAFB",
+        "chrom": "20",
+        "strand": "-",
+        "regions": [
+          {"label": "MAFB_downstream", "start": 39296519, "end": 39316518},
+          {"label": "MAFB_body", "start": 39316519, "end": 39317490},
+          {"label": "MAFB_upstream", "start": 39317491, "end": 39467490}
+        ]
+      }
+    ]
+  },
+  "GRCh38": {
+    "igh": {
+      "chrom": "14",
+      "start": 105586437,
+      "end": 106879844
+    },
+    "partners": [
+      {
+        "name": "CCND1",
+        "chrom": "11",
+        "strand": "+",
+        "regions": [
+          {"label": "CCND1_upstream", "start": 69441314, "end": 69641313},
+          {"label": "CCND1_body", "start": 69641314, "end": 69651282},
+          {"label": "CCND1_downstream", "start": 69651283, "end": 69661282}
+        ]
+      },
+      {
+        "name": "MYC",
+        "chrom": "8",
+        "strand": "+",
+        "regions": [
+          {"label": "MYC_upstream", "start": 127586594, "end": 127736593},
+          {"label": "MYC_body", "start": 127736594, "end": 127740958},
+          {"label": "MYC_downstream", "start": 127740959, "end": 127840958}
+        ]
+      },
+      {
+        "name": "BCL2",
+        "chrom": "18",
+        "strand": "-",
+        "regions": [
+          {"label": "BCL2_downstream", "start": 63028625, "end": 63128624},
+          {"label": "BCL2_body", "start": 63128625, "end": 63319769},
+          {"label": "BCL2_upstream", "start": 63319770, "end": 63369769}
+        ]
+      },
+      {
+        "name": "FGFR3/NSD2",
+        "chrom": "4",
+        "strand": "both",
+        "regions": [
+          {"label": "FGFR3/NSD2_intergenic", "start": 1807262, "end": 1871393}
+        ]
+      },
+      {
+        "name": "BCL6",
+        "chrom": "3",
+        "strand": "-",
+        "regions": [
+          {"label": "BCL6_upstream", "start": 187745468, "end": 187845468}
+        ]
+      },
+      {
+        "name": "MAF",
+        "chrom": "16",
+        "strand": "-",
+        "regions": [
+          {"label": "MAF_downstream", "start": 79574460, "end": 79594459},
+          {"label": "MAF_body", "start": 79594460, "end": 79599902},
+          {"label": "MAF_upstream", "start": 79599903, "end": 79799902}
+        ]
+      },
+      {
+        "name": "MAFB",
+        "chrom": "20",
+        "strand": "-",
+        "regions": [
+          {"label": "MAFB_downstream", "start": 40667879, "end": 40687878},
+          {"label": "MAFB_body", "start": 40687879, "end": 40688850},
+          {"label": "MAFB_upstream", "start": 40688851, "end": 40838850}
+        ]
+      }
+    ]
+  }
+}
