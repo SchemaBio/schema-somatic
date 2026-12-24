@@ -5,28 +5,11 @@
         "memory": "4 GiB",
         "__comment__": "通用兜底（FixBed/TargetBed/QCReport/MTReport/MEIReport/STRReport/ROHReport/UPD/CNVGene/CNVRegion 等单线程脚本）"
     },
-    "somaticLight": {
-        "container": "schemabio/somatic:latest",
-        "cpu": 1,
-        "memory": "2 GiB",
-        "__comment__": "超轻量任务兜底（ValidateBaseline*/PrepareCNVReference/UpdateCNVKitReference/InferVcfSex 等）"
-    },
     "QCReport": {
         "container": "python:latest",
         "cpu": 1,
         "memory": "2 GiB",
         "__comment__": "PreQC 汇总脚本当前为内联 Python，暂使用 python:3.12-slim；后续迁入 schemabio/somatic 镜像后可移除或切换"
-    },
-    "CreateMitoBed": {
-        "container": "schemabio/somatic:latest",
-        "cpu": 1,
-        "memory": "1 GiB"
-    },
-    "FingerPrint": {
-        "container": "schemabio/somatic:latest",
-        "cpu": 4,
-        "memory": "4 GiB",
-        "__comment__": "仅检测 24 个 Pengelly SNP，bcftools mpileup 使用 --threads"
     },
     "SplitVcf": {
         "container": "schemabio/whatshap:latest",
@@ -45,24 +28,6 @@
         "cpu": 1,
         "memory": "4 GiB",
         "__comment__": "filter_somatic_vcf.py + bgzip/tabix（暂复用 whatshap:2.8 内置 Python3 与 tabix）"
-    },
-    "SNPInDelReport": {
-        "container": "schemabio/somatic:latest",
-        "cpu": 2,
-        "memory": "16 GiB",
-        "__comment__": "vep_report.py 需解析完整注释 VCF 及 GenCC/转录本库，家系或外部大 VCF 需预留较高内存"
-    },
-    "InitializeVcf": {
-        "container": "schemabio/somatic:latest",
-        "cpu": 4,
-        "memory": "8 GiB",
-        "__comment__": "VCF2Anno 预处理（bcftools norm/sort，WDL 中上限为 4 线程）"
-    },
-    "IndexAnnotatedVcf": {
-        "container": "schemabio/somatic:latest",
-        "cpu": 2,
-        "memory": "8 GiB",
-        "__comment__": "VCF2Anno 校验并排序完整注释 VCF，内存需求高于 somaticLight"
     },
     "Fastp": {
         "container": "schemabio/mapping:latest",
@@ -83,19 +48,19 @@
         "__comment__": "无下游管道，留 4 核余量给系统 IO 及并行轻任务"
     },
     "FgumiExtract": {
-        "container": "quay.io/biocontainers/fgumi:0.9.0--h54198d6_0",
+        "container": "schemabio/fgumi:latest",
         "cpu": 16,
         "memory": "12 GiB",
         "__comment__": "fgumi extract 从 FASTQ 提取 UMI 写入 unmapped BAM（--max-memory auto）"
     },
     "FgumiFastq": {
-        "container": "quay.io/biocontainers/fgumi:0.9.0--h54198d6_0",
+        "container": "schemabio/fgumi:latest",
         "cpu": 16,
         "memory": "6 GiB",
         "__comment__": "fgumi fastq 将 unmapped BAM 拆分为双端 BGZF FASTQ 供比对与 HLA 使用"
     },
     "FgumiZipperDedup": {
-        "container": "quay.io/biocontainers/fgumi:0.9.0--h54198d6_0",
+        "container": "schemabio/fgumi:latest",
         "cpu": 24,
         "memory": "32 GiB",
         "__comment__": "fgumi zipper|sort(template-coordinate) -> dedup -> sort(coordinate --write-index)"
@@ -105,34 +70,11 @@
         "cpu": 8,
         "memory": "8 GiB"
     },
-    "MtXamdst": {
-        "container": "schemabio/mapping:latest",
-        "cpu": 4,
-        "memory": "4 GiB",
-        "__comment__": "仅统计 16.5 kb 线粒体区间，避免回退占用全量 Xamdst 资源"
-    },
     "SamtoolsSexCheck": {
         "container": "schemabio/mapping:latest",
         "cpu": 1,
         "memory": "2 GiB",
         "__comment__": "仅对 Y 染色体 827 bp SRY 区间做单线程索引查询，毫秒级完成"
-    },
-    "GATK": {
-        "container": "schemabio/gatk:latest",
-        "cpu": 4,
-        "memory": "8 GiB"
-    },
-    "MitochondrialMutect2": {
-        "container": "schemabio/gatk:latest",
-        "cpu": 4,
-        "memory": "12 GiB",
-        "__comment__": "Mutect2 默认使用 4 个 PairHMM 线程，线粒体高深度测序预留 12 GiB 内存"
-    },
-    "LeftAlignAndTrimVariants": {
-        "container": "schemabio/gatk:latest",
-        "cpu": 2,
-        "memory": "8 GiB",
-        "__comment__": "LeftAlignAndTrimVariants 与 SortVcf 为单线程 JVM 任务，预留 8 GiB 排序内存"
     },
     "CollectQCMetrics": {
         "container": "schemabio/gatk:latest",
@@ -182,41 +124,6 @@
         "memory": "24 GiB",
         "__comment__": "VEP 内存按约 3 GiB/fork 估算；VCF2Anno 会按输入 threads 动态覆盖"
     },
-    "VEP_Parallel": {
-        "container": "schemabio/vep:latest",
-        "cpu": 2,
-        "memory": "6 GiB",
-        "__comment__": "按染色体 scatter 并行（约 25 片），--fork 2 兼顾单片内存效率与多片并发度"
-    },
-    "MtVEP": {
-        "container": "schemabio/vep:latest",
-        "cpu": 2,
-        "memory": "6 GiB",
-        "__comment__": "线粒体变异极少，避免回退到 8C/24G 的 VEP 造成资源等待"
-    },
-    "MeiVEP": {
-        "container": "schemabio/vep:latest",
-        "cpu": 2,
-        "memory": "6 GiB",
-        "__comment__": "转座子变异极少，避免回退到 8C/24G 的 VEP 造成资源等待"
-    },
-    "DeepVariant": {
-        "container": "schemabio/deepvariant:latest",
-        "cpu": 24,
-        "memory": "32 GiB",
-        "__comment__": "单样本关键路径提速至 24 分片，剩余 8 核可并发消化 QC/CNV/MT/STR/MEI 分支；若在 32C/64G+ 主机跑 Trio 偏好双样本并发可改为 cpu=16, memory=28 GiB"
-    },
-    "DeepTrio": {
-        "container": "google/deepvariant:deeptrio-latest",
-        "cpu": 24,
-        "memory": "48 GiB",
-        "__comment__": "单任务同时处理父母子 3 个 BAM（非 scatter），在 32C/64G+ 服务器上分配 24C/48G"
-    },
-    "GLNexus": {
-        "container": "schemabio/glnexus:latest",
-        "cpu": 16,
-        "memory": "32 GiB"
-    },
     "Whatshap": {
         "container": "schemabio/whatshap:latest",
         "cpu": 1,
@@ -228,33 +135,5 @@
         "cpu": 2,
         "memory": "4 GiB",
         "__comment__": "单线程 Python 注释，Gene/Region 两路并发仅占用 4C/8G"
-    },
-    "ExpansionHunter": {
-        "container": "schemabio/expansionhunter:latest",
-        "cpu": 8,
-        "memory": "12 GiB"
-    },
-    "Stranger": {
-        "container": "schemabio/stranger:latest",
-        "cpu": 1,
-        "memory": "2 GiB",
-        "__comment__": "单线程轻量注释（约数十个 STR 位点）"
-    },
-    "AutoMap": {
-        "container": "schemabio/automap:latest",
-        "cpu": 2,
-        "memory": "4 GiB",
-        "__comment__": "单线程工具，Trio 模式下 3 样本并发共占用 6C/12G"
-    },
-    "TIEA_WES": {
-        "container": "schemabio/tiea_wes:latest",
-        "cpu": 2,
-        "memory": "8 GiB",
-        "__comment__": "单线程 Python 脚本，保留 8 GiB 内存供 BAM 扫描"
-    },
-    "Peddy": {
-        "container": "schemabio/peddy:latest",
-        "cpu": 8,
-        "memory": "8 GiB"
     }
 }
