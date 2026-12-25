@@ -141,5 +141,17 @@
         "cpu": 4,
         "memory": "8 GiB",
         "__comment__": "MSIsensor-pro v1.3.0 MSI 检测（支持 pair msi 与 tumor-only pro）"
+    },
+    "OptiTypeRs": {
+        "container": "schemabio/optitype-rs:latest",
+        "cpu": 8,
+        "memory": "12 GiB",
+        "__comment__": "pzweuj/OptiTypeRs HLA-A/B/C 分型（SubOther2 预留）"
+    },
+    "LymphgenRS": {
+        "container": "schemabio/lymphgen-rs:latest",
+        "cpu": 2,
+        "memory": "4 GiB",
+        "__comment__": "pzweuj/LymphgenRS DLBCL LymphGen 2.0 分子分型（SubOther2 预留）"
     }
 }

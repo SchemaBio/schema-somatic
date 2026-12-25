@@ -596,3 +596,161 @@ task EstimateContamination {
         memory: runtime_cfg.memory
     }
 }
+
+# 基因水平（HOM_DEL/HET_DEL/GAIN/AMP，如 CDKN2A/CDKN2B 纯合/杂合缺失）及外显子水平（如 EGFR Exon25-27 缺失）CNV 判定
+task CallGeneExonCnv {
+    input {
+        String prefix
+        File cnr
+        File caller_script
+        Directory? schema_bundle
+        String assembly = "GRCh37"
+        Float hom_del_cn = 0.70
+        Float het_del_cn = 1.35
+        Float gain_cn = 2.80
+        Float amp_cn = 4.00
+        TaskRuntime runtime_cfg
+    }
+
+    String? gencode_bed = if defined(schema_bundle) then join_paths(select_first([schema_bundle]), "Gencode.~{assembly}.cnvkit.target.bed") else None
+
+    command <<<
+        set -euo pipefail
+        args=(
+            --sample "~{prefix}"
+            --cnr "~{cnr}"
+            --hom-del-cn ~{hom_del_cn}
+            --het-del-cn ~{het_del_cn}
+            --gain-cn ~{gain_cn}
+            --amp-cn ~{amp_cn}
+            --out-prefix "~{prefix}"
+        )
+        gbed="~{select_first([gencode_bed, ""])}"
+        if [ -n "$gbed" ] && [ -f "$gbed" ]; then
+            args+=(--gencode-bed "$gbed")
+        fi
+        python3 "~{caller_script}" "${args[@]}"
+    >>>
+
+    output {
+        File gene_cnv_tsv = "~{prefix}.cnv.gene.tsv"
+        File exon_cnv_tsv = "~{prefix}.cnv.exon.tsv"
+        File summary_json = "~{prefix}.cnv.gene_exon.json"
+    }
+
+    requirements {
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
+    }
+}
+
+# 染色体臂水平扩增/缺失、片段级 LOH/cnLOH 与 HRD GIS（HRD-LOH + LST + TAI）联合分析
+task AnalyzeLohArmHrd {
+    input {
+        String prefix
+        File cnr
+        File cns
+        String assembly = "GRCh37"
+        Directory? schema_bundle
+        File? pair_concordance_tsv
+        File? snv_vcf
+        File analyzer_script
+        TaskRuntime runtime_cfg
+    }
+
+    Map[String, String] assembly_map = {
+        "GRCh38": "hg38",
+        "GRCh37": "hg19"
+    }
+    String? resolved_db_prefix = if contains_key(assembly_map, assembly) then assembly_map[assembly] else None
+    String db_prefix = select_first([resolved_db_prefix, "unknown"])
+    String? cytoband_bed = if defined(schema_bundle) && db_prefix != "unknown" then join_paths(select_first([schema_bundle]), "~{db_prefix}_cytoBand.bed.gz") else None
+
+    command <<<
+        set -euo pipefail
+        args=(
+            --sample "~{prefix}"
+            --cnr "~{cnr}"
+            --cns "~{cns}"
+            --assembly "~{assembly}"
+            --out-prefix "~{prefix}"
+        )
+        cyto="~{select_first([cytoband_bed, ""])}"
+        if [ -n "$cyto" ] && [ -f "$cyto" ]; then
+            args+=(--cytoband "$cyto")
+        fi
+        pc_tsv="~{select_first([pair_concordance_tsv, ""])}"
+        if [ -n "$pc_tsv" ] && [ -f "$pc_tsv" ]; then
+            args+=(--pair-concordance-tsv "$pc_tsv")
+        fi
+        vcf_f="~{select_first([snv_vcf, ""])}"
+        if [ -n "$vcf_f" ] && [ -f "$vcf_f" ]; then
+            args+=(--snv-vcf "$vcf_f")
+        fi
+        python3 "~{analyzer_script}" "${args[@]}"
+    >>>
+
+    output {
+        File arm_cnv_tsv = "~{prefix}.arm_cnv.tsv"
+        File arm_cnv_json = "~{prefix}.arm_cnv.json"
+        File loh_tsv = "~{prefix}.loh.tsv"
+        File loh_json = "~{prefix}.loh.json"
+        File hrd_json = "~{prefix}.hrd.json"
+    }
+
+    requirements {
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
+    }
+}
+
+# 将 SNV 注释 VCF、SV 报告、基因级 CNV 与臂水平 CNV 自动整理为 LymphgenRS 输入 JSON
+task BuildLymphgenInput {
+    input {
+        String prefix
+        File snv_annotated_vcf
+        File? sv_report
+        File? gene_cnv_tsv
+        File? arm_cnv_tsv
+        File? target_bed
+        File builder_script
+        TaskRuntime runtime_cfg
+    }
+
+    command <<<
+        set -euo pipefail
+        args=(
+            --snv-vcf "~{snv_annotated_vcf}"
+            -o "~{prefix}.lymphgen.input.json"
+        )
+        sv_f="~{select_first([sv_report, ""])}"
+        if [ -n "$sv_f" ] && [ -f "$sv_f" ]; then
+            args+=(--sv-report "$sv_f")
+        fi
+        gcnv_f="~{select_first([gene_cnv_tsv, ""])}"
+        if [ -n "$gcnv_f" ] && [ -f "$gcnv_f" ]; then
+            args+=(--gene-cnv "$gcnv_f")
+        fi
+        acnv_f="~{select_first([arm_cnv_tsv, ""])}"
+        if [ -n "$acnv_f" ] && [ -f "$acnv_f" ]; then
+            args+=(--arm-cnv "$acnv_f")
+        fi
+        tbed_f="~{select_first([target_bed, ""])}"
+        if [ -n "$tbed_f" ] && [ -f "$tbed_f" ]; then
+            args+=(--target-bed "$tbed_f")
+        fi
+        python3 "~{builder_script}" "${args[@]}"
+    >>>
+
+    output {
+        File lymphgen_input_json = "~{prefix}.lymphgen.input.json"
+    }
+
+    requirements {
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
+    }
+}

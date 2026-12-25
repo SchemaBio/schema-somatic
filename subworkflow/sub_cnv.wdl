@@ -3,6 +3,7 @@ version 1.2
 import "../tasks/types.wdl"
 import "../tasks/cnvkit.wdl" as CNVKIT
 import "../tasks/cnvanno.wdl" as CNVANNO
+import "../tasks/somatic.wdl" as SOMATIC
 
 workflow SubCNV {
     input {
@@ -15,6 +16,7 @@ workflow SubCNV {
         File? bed
         File? reference_cnn
         Directory? schema_bundle
+        File gene_exon_cnv_script
         String fasta
         String assembly
         Directory ref_dir
@@ -125,6 +127,15 @@ workflow SubCNV {
         runtime_cfg = runtime_map["CNVAnno"]
     }
 
+    call SOMATIC.CallGeneExonCnv as CallGeneExonCnv {
+        prefix = prefix,
+        cnr = CNVKitFix.cnvkit_cnr,
+        caller_script = gene_exon_cnv_script,
+        schema_bundle = schema_bundle,
+        assembly = assembly,
+        runtime_cfg = runtime_map["somatic"]
+    }
+
     output {
         File cnv_reference = active_ref_cnn
         File cnv_ratios = CNVKitFix.cnvkit_cnr
@@ -135,5 +146,8 @@ workflow SubCNV {
         File cnv_bin_filtered = CNVKitCall.bin_tsv
         File cnv_segment_anno = CNVAnnoSegment.cnv_anno_result
         File cnv_bin_anno = CNVAnnoBin.cnv_anno_result
+        File cnv_gene = CallGeneExonCnv.gene_cnv_tsv
+        File cnv_exon = CallGeneExonCnv.exon_cnv_tsv
+        File cnv_gene_exon_json = CallGeneExonCnv.summary_json
     }
 }

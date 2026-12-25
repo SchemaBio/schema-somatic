@@ -251,12 +251,34 @@ task CNVKitFix {
         File target_coverage
         File antitarget_coverage
         File reference
+        Float gc_min_fraction = 0.20
+        Float gc_max_fraction = 0.80
         TaskRuntime runtime_cfg
     }
 
     command <<<
         set -euo pipefail
-        cnvkit.py fix "~{target_coverage}" "~{antitarget_coverage}" "~{reference}" -o "~{prefix}.cnvkit.cnr"
+        # CNVkit 默认 GC_MAX_FRACTION=0.70 会丢弃 CDKN2A Exon2 (72.2% GC) 与 CDKN2B 全部外显子 (72.3%-72.9% GC)。
+        # 通过 cnvlib 接口在固定流程内放宽至 [0.20, 0.80]（其余去偏/权重逻辑与 `cnvkit.py fix` 完全一致）。
+        python3 - "~{target_coverage}" "~{antitarget_coverage}" "~{reference}" "~{prefix}.cnvkit.cnr" \
+            ~{gc_min_fraction} ~{gc_max_fraction} <<'PY'
+        import logging
+        import sys
+        import cnvlib
+        from cnvlib import fix, params
+        from skgenome import tabio
+
+        logging.basicConfig(level=logging.INFO, format="%(message)s")
+        target_path, anti_path, ref_path, out_path, gc_min_s, gc_max_s = sys.argv[1:]
+        params.GC_MIN_FRACTION = float(gc_min_s)
+        params.GC_MAX_FRACTION = float(gc_max_s)
+
+        target_raw = cnvlib.read(target_path)
+        anti_raw = cnvlib.read(anti_path)
+        ref_arr = cnvlib.read(ref_path)
+        fixed = fix.do_fix(target_raw, anti_raw, ref_arr)
+        tabio.write(fixed, out_path, "tab")
+        PY
     >>>
 
     output {

@@ -2,13 +2,12 @@ version 1.2
 
 import "tasks/types.wdl"
 import "tasks/somatic.wdl" as SOMATIC
-import "tasks/chemotherapy.wdl" as CHEMO
-import "tasks/msisensor.wdl" as MSI
 import "subworkflow/sub_bam.wdl" as SUBBAM
 import "subworkflow/sub_qc.wdl" as SUBQC
 import "subworkflow/sub_snv.wdl" as SUBSNV
 import "subworkflow/sub_sv.wdl" as SUBSV
 import "subworkflow/sub_cnv.wdl" as SUBCNV
+import "subworkflow/sub_other_1.wdl" as SUBOTHER1
 
 # 参考 schema-germline/single.wdl：统一封装核心产物路径与状态，避免主流程平铺大量中间文件。
 struct PairPipelineSummary {
@@ -39,6 +38,8 @@ struct PairPipelineSummary {
     File cnv_raw
     File cnv_segment
     File cnv_bin
+    File cnv_gene
+    File cnv_exon
     File chemotherapy_report
 }
 
@@ -86,6 +87,7 @@ workflow PairCancer {
     File pengelly_snp_file = "data/pengelly_snp.txt"
     File concordance_script = "scripts/pair_concordance.py"
     File contamination_script = "scripts/estimate_contamination.py"
+    File gene_exon_cnv_script = "scripts/call_gene_exon_cnv.py"
 
     if (defined(bed)) {
         call SOMATIC.FixBed as FixBed {
@@ -203,61 +205,32 @@ workflow PairCancer {
         normal_prefix = normal,
         bed = active_bed,
         schema_bundle = schema_bundle,
+        gene_exon_cnv_script = gene_exon_cnv_script,
         fasta = ref_fasta_name,
         assembly = assembly,
         ref_dir = ref_dir,
         runtime_config = runtime_config
     }
 
-    call CHEMO.ChemotherapySites as ChemotherapySites {
-        prefix = normal,
-        role = "normal",
-        bam = SubBamNormal.bam,
-        bai = SubBamNormal.bai,
-        fasta = ref_fasta_name,
-        assembly = assembly,
-        ref_dir = ref_dir,
-        script = chemo_script,
-        catalog = chemo_catalog,
-        runtime_cfg = runtime_map["somatic"]
-    }
-
-    call MSI.MsisensorPro as MsisensorPro {
+    call SUBOTHER1.SubOther1 as SubOther1 {
         prefix = prefix,
         tumor_bam = SubBamTumor.bam,
         tumor_bai = SubBamTumor.bai,
         normal_bam = SubBamNormal.bam,
         normal_bai = SubBamNormal.bai,
+        normal_prefix = normal,
         bed = active_bed,
+        snv_vcf = SubSNV.filtered_vcf,
         fasta = ref_fasta_name,
         assembly = assembly,
         ref_dir = ref_dir,
         schema_bundle = schema_bundle,
         msi_list = msi_list,
-        runtime_cfg = if contains_key(runtime_map, "MsisensorPro") then runtime_map["MsisensorPro"] else runtime_map["somatic"]
-    }
-
-    call SOMATIC.PairConcordance as PairConcordance {
-        prefix = prefix,
-        normal_prefix = normal,
-        tumor_bam = SubBamTumor.bam,
-        tumor_bai = SubBamTumor.bai,
-        normal_bam = SubBamNormal.bam,
-        normal_bai = SubBamNormal.bai,
-        bed = active_bed,
-        snv_vcf = SubSNV.filtered_vcf,
-        fasta = ref_fasta_name,
-        ref_dir = ref_dir,
+        chemo_script = chemo_script,
+        chemo_catalog = chemo_catalog,
         concordance_script = concordance_script,
-        runtime_cfg = runtime_map["somatic"]
-    }
-
-    call SOMATIC.EstimateContamination as EstimateContamination {
-        prefix = prefix,
-        vcf = SubSNV.filtered_vcf,
-        supplement_sites_tsv = PairConcordance.sites_tsv,
         contamination_script = contamination_script,
-        runtime_cfg = runtime_map["somatic"]
+        runtime_config = runtime_config
     }
 
     output {
@@ -277,9 +250,9 @@ workflow PairCancer {
                 normal_qc: SubQCNormal.qc_report,
                 tumor_fingerprint: SubQCTumor.fingerprint_json,
                 normal_fingerprint: SubQCNormal.fingerprint_json,
-                pair_concordance: PairConcordance.report,
-                contamination_report: EstimateContamination.report,
-                msi_report: MsisensorPro.msi_report,
+                pair_concordance: select_first([SubOther1.pair_concordance]),
+                contamination_report: SubOther1.contamination_report,
+                msi_report: SubOther1.msi_report,
                 snv_vcf: SubSNV.filtered_vcf,
                 snv_vcf_idx: SubSNV.filtered_vcf_idx,
                 snv_annotated: SubSNV.annotated_vcf,
@@ -290,7 +263,9 @@ workflow PairCancer {
                 cnv_raw: SubCNV.cnv_ratios,
                 cnv_segment: SubCNV.cnv_segment_anno,
                 cnv_bin: SubCNV.cnv_bin_anno,
-                chemotherapy_report: ChemotherapySites.report
+                cnv_gene: SubCNV.cnv_gene,
+                cnv_exon: SubCNV.cnv_exon,
+                chemotherapy_report: SubOther1.chemotherapy_report
             }
         )
     }
