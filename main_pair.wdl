@@ -1,7 +1,9 @@
 version 1.2
 
 import "tasks/types.wdl"
+import "tasks/somatic.wdl" as SOMATIC
 import "tasks/chemotherapy.wdl" as CHEMO
+import "tasks/msisensor.wdl" as MSI
 import "subworkflow/sub_bam.wdl" as SUBBAM
 import "subworkflow/sub_qc.wdl" as SUBQC
 import "subworkflow/sub_snv.wdl" as SUBSNV
@@ -22,6 +24,11 @@ struct PairPipelineSummary {
     File? bed
     File? tumor_qc
     File? normal_qc
+    File? tumor_fingerprint
+    File? normal_fingerprint
+    File pair_concordance
+    File contamination_report
+    File msi_report
     File snv_vcf
     File snv_vcf_idx
     File snv_annotated
@@ -61,12 +68,13 @@ workflow PairCancer {
         File? hotspot_vcf
         File? hotspot_index
         File? sv_pon_vcf
-        File? ref_flat
+        File? msi_list
         File runtime_config = "conf/runtime.16C.json"
     }
 
     Map[String, TaskRuntime] runtime_map = read_json(runtime_config)
     String ref_fasta_name = basename(fasta)
+    File fix_bed_script = "scripts/process_bed.py"
     File snv_filter_script = "scripts/filter_somatic_vcf.py"
     File hotspot_script = "scripts/prepare_mskcc_hotspots.py"
     File sv_filter_script = "scripts/filter_loligo_vcf.py"
@@ -74,6 +82,19 @@ workflow PairCancer {
     File igh_regions_json = "data/igh_regions.json"
     File chemo_script = "scripts/chemotherapy_sites.py"
     File chemo_catalog = "data/chemotherapy_sites.tsv"
+    File fingerprint_script = "scripts/sample_fingerprint.py"
+    File pengelly_snp_file = "data/pengelly_snp.txt"
+    File concordance_script = "scripts/pair_concordance.py"
+    File contamination_script = "scripts/estimate_contamination.py"
+
+    if (defined(bed)) {
+        call SOMATIC.FixBed as FixBed {
+            bed = select_first([bed]),
+            fix_bed_script = fix_bed_script,
+            runtime_cfg = if contains_key(runtime_map, "FixBed") then runtime_map["FixBed"] else runtime_map["somatic"]
+        }
+    }
+    File? active_bed = FixBed.fixed_bed
 
     call SUBBAM.SubBam as SubBamTumor {
         prefix = prefix,
@@ -97,17 +118,19 @@ workflow PairCancer {
         runtime_config = runtime_config
     }
 
-    if (defined(bed)) {
+    if (defined(active_bed)) {
         call SUBQC.SubQC as SubQCTumor {
             prefix = prefix,
             bam = SubBamTumor.bam,
             bai = SubBamTumor.bai,
-            bed = select_first([bed]),
+            bed = select_first([active_bed]),
             json_report = SubBamTumor.fastq_report,
             markdup_stats = SubBamTumor.stats,
             assembly = assembly,
             fasta = ref_fasta_name,
             ref_dir = ref_dir,
+            fingerprint_script = fingerprint_script,
+            pengelly_snp_file = pengelly_snp_file,
             runtime_config = runtime_config
         }
 
@@ -115,12 +138,14 @@ workflow PairCancer {
             prefix = normal,
             bam = SubBamNormal.bam,
             bai = SubBamNormal.bai,
-            bed = select_first([bed]),
+            bed = select_first([active_bed]),
             json_report = SubBamNormal.fastq_report,
             markdup_stats = SubBamNormal.stats,
             assembly = assembly,
             fasta = ref_fasta_name,
             ref_dir = ref_dir,
+            fingerprint_script = fingerprint_script,
+            pengelly_snp_file = pengelly_snp_file,
             runtime_config = runtime_config
         }
     }
@@ -131,7 +156,7 @@ workflow PairCancer {
         tumor_bai = SubBamTumor.bai,
         normal_bam = SubBamNormal.bam,
         normal_bai = SubBamNormal.bai,
-        bed = bed,
+        bed = active_bed,
         fasta = ref_fasta_name,
         assembly = assembly,
         ref_dir = ref_dir,
@@ -156,7 +181,7 @@ workflow PairCancer {
         normal_bam = SubBamNormal.bam,
         normal_bai = SubBamNormal.bai,
         normal_prefix = normal,
-        bed = bed,
+        bed = active_bed,
         fasta = ref_fasta_name,
         assembly = assembly,
         ref_dir = ref_dir,
@@ -176,8 +201,8 @@ workflow PairCancer {
         normal_bam = SubBamNormal.bam,
         normal_bai = SubBamNormal.bai,
         normal_prefix = normal,
-        bed = bed,
-        ref_flat = ref_flat,
+        bed = active_bed,
+        schema_bundle = schema_bundle,
         fasta = ref_fasta_name,
         assembly = assembly,
         ref_dir = ref_dir,
@@ -197,6 +222,44 @@ workflow PairCancer {
         runtime_cfg = runtime_map["somatic"]
     }
 
+    call MSI.MsisensorPro as MsisensorPro {
+        prefix = prefix,
+        tumor_bam = SubBamTumor.bam,
+        tumor_bai = SubBamTumor.bai,
+        normal_bam = SubBamNormal.bam,
+        normal_bai = SubBamNormal.bai,
+        bed = active_bed,
+        fasta = ref_fasta_name,
+        assembly = assembly,
+        ref_dir = ref_dir,
+        schema_bundle = schema_bundle,
+        msi_list = msi_list,
+        runtime_cfg = if contains_key(runtime_map, "MsisensorPro") then runtime_map["MsisensorPro"] else runtime_map["somatic"]
+    }
+
+    call SOMATIC.PairConcordance as PairConcordance {
+        prefix = prefix,
+        normal_prefix = normal,
+        tumor_bam = SubBamTumor.bam,
+        tumor_bai = SubBamTumor.bai,
+        normal_bam = SubBamNormal.bam,
+        normal_bai = SubBamNormal.bai,
+        bed = active_bed,
+        snv_vcf = SubSNV.filtered_vcf,
+        fasta = ref_fasta_name,
+        ref_dir = ref_dir,
+        concordance_script = concordance_script,
+        runtime_cfg = runtime_map["somatic"]
+    }
+
+    call SOMATIC.EstimateContamination as EstimateContamination {
+        prefix = prefix,
+        vcf = SubSNV.filtered_vcf,
+        supplement_sites_tsv = PairConcordance.sites_tsv,
+        contamination_script = contamination_script,
+        runtime_cfg = runtime_map["somatic"]
+    }
+
     output {
         File summary = write_json(
             PairPipelineSummary {
@@ -209,9 +272,14 @@ workflow PairCancer {
                 tumor_bai: SubBamTumor.bai,
                 normal_bam: SubBamNormal.bam,
                 normal_bai: SubBamNormal.bai,
-                bed: bed,
+                bed: active_bed,
                 tumor_qc: SubQCTumor.qc_report,
                 normal_qc: SubQCNormal.qc_report,
+                tumor_fingerprint: SubQCTumor.fingerprint_json,
+                normal_fingerprint: SubQCNormal.fingerprint_json,
+                pair_concordance: PairConcordance.report,
+                contamination_report: EstimateContamination.report,
+                msi_report: MsisensorPro.msi_report,
                 snv_vcf: SubSNV.filtered_vcf,
                 snv_vcf_idx: SubSNV.filtered_vcf_idx,
                 snv_annotated: SubSNV.annotated_vcf,

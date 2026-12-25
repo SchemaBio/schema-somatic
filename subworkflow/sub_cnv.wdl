@@ -14,7 +14,7 @@ workflow SubCNV {
         String? normal_prefix
         File? bed
         File? reference_cnn
-        File? ref_flat
+        Directory? schema_bundle
         String fasta
         String assembly
         Directory ref_dir
@@ -44,7 +44,7 @@ workflow SubCNV {
             fasta = ref_fasta_name,
             assembly = assembly,
             target_bed = bed,
-            ref_flat = ref_flat,
+            schema_bundle = schema_bundle,
             ref_dir = ref_dir,
             runtime_cfg = runtime_map["CNVKit"]
         }

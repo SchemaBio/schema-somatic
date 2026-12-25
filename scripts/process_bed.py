@@ -42,7 +42,7 @@ def process_bed_file(input_file: str, output_file: str) -> dict:
 
     with open(input_file, "r") as f_in, open(output_file, "w") as f_out:
         for line in f_in:
-            line = line.rstrip("\n")
+            line = line.rstrip("\r\n")
             stats["total_lines"] += 1
 
             # Skip empty lines and comments

@@ -18,6 +18,8 @@ workflow SubQC {
         String assembly
         String fasta
         Directory ref_dir
+        File fingerprint_script
+        File pengelly_snp_file
         File runtime_config
     }
 
@@ -25,6 +27,7 @@ workflow SubQC {
     String ref_fasta_name = basename(fasta)
 
     TaskRuntime qc_report_rt = if contains_key(runtime_map, "QCReport") then runtime_map["QCReport"] else runtime_map["somatic"]
+    TaskRuntime fingerprint_rt = if contains_key(runtime_map, "FingerPrint") then runtime_map["FingerPrint"] else runtime_map["somatic"]
 
     call SAMTOOLS.SamtoolsSexCheck as SamtoolsSexCheck {
         prefix = prefix,
@@ -52,6 +55,18 @@ workflow SubQC {
         runtime_cfg = runtime_map["CollectQCMetrics"]
     }
 
+    call SOMATIC.FingerPrint as FingerPrint {
+        prefix = prefix,
+        bam = bam,
+        bai = bai,
+        fasta = ref_fasta_name,
+        assembly = assembly,
+        ref_dir = ref_dir,
+        fingerprint_script = fingerprint_script,
+        snp_file = pengelly_snp_file,
+        runtime_cfg = fingerprint_rt
+    }
+
     call SOMATIC.QCReport as QCReport {
         prefix = prefix,
         fastp_stats = json_report,
@@ -61,11 +76,13 @@ workflow SubQC {
         sry_result = SamtoolsSexCheck.SRY_count,
         sry_cutoff = sry_sex_cutoff,
         stats = markdup_stats,
+        fingerprint_result = FingerPrint.fingerprint_json,
         runtime_cfg = qc_report_rt
     }
 
     output {
         File qc_report = QCReport.qc_report
         File xamdst_report = Xamdst.xamdst_report
+        File fingerprint_json = FingerPrint.fingerprint_json
     }
 }

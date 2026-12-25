@@ -10,7 +10,12 @@ Tag policy:
   - germline: only emitted when --has-germline-resource is set.
   - weak_evidence, low_allele_frac, strand_bias, strict_strand, multiallelic,
     clustered_events, slippage: applied when the required annotations are present.
-  - normal_artifact: paired mode only, requiring normal_af >= 0.1 * tumor_af.
+  - normal_artifact: paired mode only; flags when propose_variants NALOD > max_normal_artifact_lod
+    (positive log10 odds of artifact in normal) with normal_af >= 0.1 * tumor_af, or when normal
+    directly carries >= min_normal_artifact_alt reads with normal_af >= max_normal_artifact_ratio * tumor_af.
+  - germline: in single mode uses POPAF < -log10(max_population_af); in paired mode prioritizes
+    matched-normal NLOD (< max_germline_nlod), and only uses POPAF when matched-normal evidence
+    does not strongly rule out germline (NLOD < pair_germline_nlod_guard).
 
 Pure Python stdlib (compatible with Python 3.9+).
 """
@@ -296,29 +301,45 @@ def evaluate_record(
     # 2. Germline risk (only when germline resource was provided)
     if args.has_germline_resource:
         is_germline = False
-        if max_popaf_threshold is not None:
-            popafs = parse_float_list_aligned(info_vals.get("POPAF"), num_alts)
-            best_popaf = popafs[best_idx]
-            if best_popaf is not None and best_popaf < max_popaf_threshold:
-                is_germline = True
-        if args.mode == "pair" and not is_germline:
+        popafs = parse_float_list_aligned(info_vals.get("POPAF"), num_alts) if max_popaf_threshold is not None else []
+        best_popaf = popafs[best_idx] if best_idx < len(popafs) else None
+        if args.mode == "pair":
             nlods = parse_float_list_aligned(info_vals.get("NLOD"), num_alts)
             best_nlod = nlods[best_idx]
-            # Mutect2/propose_variants NLOD convention: negative favors diploid germline in normal.
+            # Mutect2/propose_variants NLOD convention: negative favors diploid germline in normal,
+            # large positive strongly favors hom-ref in normal (e.g., 0/2357 alt -> NLOD ~ +600).
             if best_nlod is not None and best_nlod < args.max_germline_nlod:
+                is_germline = True
+            elif (
+                max_popaf_threshold is not None
+                and best_popaf is not None
+                and best_popaf < max_popaf_threshold
+                and (best_nlod is None or best_nlod < args.pair_germline_nlod_guard)
+            ):
+                is_germline = True
+        else:
+            if max_popaf_threshold is not None and best_popaf is not None and best_popaf < max_popaf_threshold:
                 is_germline = True
         if is_germline:
             filters.append("germline")
 
-    # 3. Normal artifact (paired mode only, guarded as in GATK NormalArtifactFilter)
+    # 3. Normal artifact (paired mode only)
+    # Note: propose_variants defines NALOD as POSITIVE log10 odds of artifact in normal
+    # ("Log 10 odds of artifact in normal with same allele fraction as tumor"), opposite to GATK's -log10.
     if args.mode == "pair" and normal_fields and n_depth > 0 and t_depth > 0:
         nalods = parse_float_list_aligned(info_vals.get("NALOD"), num_alts)
         best_nalod = nalods[best_idx]
-        if (
+        nalod_hit = (
             best_nalod is not None
             and normal_af >= MIN_NORMAL_ARTIFACT_RATIO * tumor_af
-            and best_nalod < args.max_normal_artifact_lod
-        ):
+            and best_nalod > args.max_normal_artifact_lod
+        )
+        ratio_hit = (
+            args.min_normal_artifact_alt > 0
+            and n_alt_ad >= args.min_normal_artifact_alt
+            and normal_af >= args.max_normal_artifact_ratio * tumor_af
+        )
+        if nalod_hit or ratio_hit:
             filters.append("normal_artifact")
 
     # 4. Weak tumor evidence
@@ -407,16 +428,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="Paired-mode NLOD threshold below which site is tagged germline when germline resource is set (default: 0.0)",
     )
     parser.add_argument(
+        "--pair-germline-nlod-guard",
+        type=float,
+        default=2.2,
+        help="Paired-mode NLOD upper bound below which POPAF can trigger germline tag (default: 2.2)",
+    )
+    parser.add_argument(
         "--max-normal-artifact-lod",
         type=float,
         default=0.0,
-        help="Paired-mode NALOD threshold below which site is tagged normal_artifact (default: 0.0)",
+        help="Paired-mode propose_variants NALOD threshold above which site is tagged normal_artifact (default: 0.0)",
+    )
+    parser.add_argument(
+        "--min-normal-artifact-alt",
+        type=int,
+        default=2,
+        help="Minimum normal alt reads to trigger empirical normal_artifact ratio filter (0 disables; default: 2)",
+    )
+    parser.add_argument(
+        "--max-normal-artifact-ratio",
+        type=float,
+        default=0.2,
+        help="Minimum normal_af / tumor_af ratio for empirical normal_artifact filter (default: 0.2)",
     )
     parser.add_argument(
         "--min-allele-fraction",
         type=float,
-        default=0.0,
-        help="Minimum tumor VAF for low_allele_frac (default: 0.0, disabled)",
+        default=0.01,
+        help="Minimum tumor VAF for low_allele_frac (default: 0.01; 0.0 disables)",
     )
     parser.add_argument(
         "--min-strand-reads",

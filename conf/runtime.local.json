@@ -135,5 +135,11 @@
         "cpu": 2,
         "memory": "4 GiB",
         "__comment__": "单线程 Python 注释，Gene/Region 两路并发仅占用 2 实核 / 8 GiB"
+    },
+    "MsisensorPro": {
+        "container": "schemabio/msisensor-pro:latest",
+        "cpu": 4,
+        "memory": "6 GiB",
+        "__comment__": "MSIsensor-pro v1.3.0 MSI 检测（支持 pair msi 与 tumor-only pro）；本机限制 4 线程 / 6 GiB"
     }
 }

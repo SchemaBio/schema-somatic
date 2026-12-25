@@ -2,6 +2,30 @@ version 1.2
 
 import "types.wdl"
 
+# 前置 BED 修正（对齐 schema-germline/FixBed）：去 chr 前缀、chrM->MT、修正零长度区间与 CRLF
+task FixBed {
+    input {
+        File bed
+        File fix_bed_script
+        TaskRuntime runtime_cfg
+    }
+
+    command <<<
+        set -euo pipefail
+        python3 "~{fix_bed_script}" -i "~{bed}" -o fixed.bed
+    >>>
+
+    output {
+        File fixed_bed = "fixed.bed"
+    }
+
+    requirements {
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
+    }
+}
+
 task QCReport {
     input {
         String prefix
@@ -12,18 +36,19 @@ task QCReport {
         File sry_result
         Int sry_cutoff
         File stats
+        File? fingerprint_result
         TaskRuntime runtime_cfg
     }
 
     command <<<
         set -euo pipefail
-        python3 - "~{prefix}" "~{fastp_stats}" "~{xamdst_json}" "~{gatk_metric}" "~{hs_metric}" "~{sry_result}" ~{sry_cutoff} "~{stats}" <<'PY'
+        python3 - "~{prefix}" "~{fastp_stats}" "~{xamdst_json}" "~{gatk_metric}" "~{hs_metric}" "~{sry_result}" ~{sry_cutoff} "~{stats}" "~{select_first([fingerprint_result, ""])}" <<'PY'
         import csv
         import json
         import sys
         from pathlib import Path
 
-        sample, fastp, coverage, alignment, capture, sry, cutoff, duplicates = sys.argv[1:]
+        sample, fastp, coverage, alignment, capture, sry, cutoff, duplicates, fingerprint_path = sys.argv[1:]
 
         def metrics(path):
             lines = iter(Path(path).read_text().splitlines())
@@ -67,6 +92,8 @@ task QCReport {
             "sry_above_cutoff": count >= int(cutoff),
             "duplicate_metrics": Path(duplicates).read_text().strip(),
         }
+        if fingerprint_path and Path(fingerprint_path).is_file():
+            report["fingerprint"] = json.loads(Path(fingerprint_path).read_text(encoding="utf-8"))
         Path(f"{sample}.qc.json").write_text(json.dumps(report, indent=2) + "\n")
         PY
     >>>
@@ -198,8 +225,11 @@ task FilterSomaticVcf {
         Float min_tlod = 6.3
         Float max_population_af = 0.001
         Float max_germline_nlod = 0.0
+        Float pair_germline_nlod_guard = 2.2
         Float max_normal_artifact_lod = 0.0
-        Float min_allele_fraction = 0.0
+        Int min_normal_artifact_alt = 2
+        Float max_normal_artifact_ratio = 0.2
+        Float min_allele_fraction = 0.01
         Int min_strand_reads = 1
         Int min_strand_depth = 4
         Float strand_bias_pvalue = 0.001
@@ -220,7 +250,10 @@ task FilterSomaticVcf {
             --min-tlod ~{min_tlod}
             --max-population-af ~{max_population_af}
             --max-germline-nlod ~{max_germline_nlod}
+            --pair-germline-nlod-guard ~{pair_germline_nlod_guard}
             --max-normal-artifact-lod ~{max_normal_artifact_lod}
+            --min-normal-artifact-alt ~{min_normal_artifact_alt}
+            --max-normal-artifact-ratio ~{max_normal_artifact_ratio}
             --min-allele-fraction ~{min_allele_fraction}
             --min-strand-reads ~{min_strand_reads}
             --min-strand-depth ~{min_strand_depth}
@@ -385,6 +418,176 @@ task FormatSvReport {
 
     output {
         File sv_report = "~{prefix}.sv.anno.tsv"
+    }
+
+    requirements {
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
+    }
+}
+
+# Pengelly 24 SNP 样本指纹检测（对齐 schema-germline/FingerPrint）
+task FingerPrint {
+    input {
+        String prefix
+        File bam
+        File bai
+        String fasta
+        String assembly
+        Directory ref_dir
+        File fingerprint_script
+        File snp_file
+        TaskRuntime runtime_cfg
+    }
+
+    String ref_fasta = join_paths(ref_dir, fasta)
+    Map[String, String] assembly_map = {
+        "GRCh38": "grch38",
+        "GRCh37": "grch37"
+    }
+    String? resolved_assembly = if contains_key(assembly_map, assembly) then assembly_map[assembly] else None
+
+    command <<<
+        set -euo pipefail
+        fix_assembly="~{select_first([resolved_assembly, ""])}"
+        if [ -z "$fix_assembly" ]; then
+            echo "Unsupported assembly: ~{assembly}" >&2
+            exit 1
+        fi
+
+        case "~{bai}" in
+            *.csi) bai_ext=".csi" ;;
+            *) bai_ext=".bai" ;;
+        esac
+        ln -s "~{bam}" input.bam
+        ln -s "~{bai}" "input.bam${bai_ext}"
+
+        python3 "~{fingerprint_script}" \
+            -b input.bam \
+            -f "~{ref_fasta}" \
+            -s "~{snp_file}" \
+            -a "$fix_assembly" \
+            -t ~{runtime_cfg.cpu} \
+            --format json \
+            -o "~{prefix}.fingerprint.json"
+    >>>
+
+    output {
+        File fingerprint_json = "~{prefix}.fingerprint.json"
+    }
+
+    requirements {
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
+    }
+}
+
+# 轻量级 Tumor-Normal 配对样本一致性检测（均匀抽样常染色体目标区 + 联合 mpileup，无需外置 SNP 库）
+task PairConcordance {
+    input {
+        String prefix
+        String normal_prefix
+        File tumor_bam
+        File tumor_bai
+        File normal_bam
+        File normal_bai
+        File? bed
+        File? snv_vcf
+        String fasta
+        Directory ref_dir
+        File concordance_script
+        Int max_bases = 150000
+        Int min_dp = 30
+        TaskRuntime runtime_cfg
+    }
+
+    String ref_fasta = join_paths(ref_dir, fasta)
+
+    command <<<
+        set -euo pipefail
+        link_bam() {
+            local bam_src="$1"
+            local bai_src="$2"
+            local dst="$3"
+            local ext=".bai"
+            case "$bai_src" in
+                *.csi) ext=".csi" ;;
+            esac
+            ln -s "$bam_src" "$dst"
+            ln -s "$bai_src" "${dst}${ext}"
+        }
+        link_bam "~{tumor_bam}" "~{tumor_bai}" tumor.bam
+        link_bam "~{normal_bam}" "~{normal_bai}" normal.bam
+
+        args=(
+            --tumor-bam tumor.bam
+            --normal-bam normal.bam
+            --fasta "~{ref_fasta}"
+            --tumor-sample "~{prefix}"
+            --normal-sample "~{normal_prefix}"
+            --max-bases ~{max_bases}
+            --min-dp ~{min_dp}
+            --threads ~{runtime_cfg.cpu}
+            --output-json "~{prefix}.pair_concordance.json"
+            --output-tsv "~{prefix}.pair_concordance.sites.tsv"
+        )
+        bed_file="~{select_first([bed, ""])}"
+        if [ -n "$bed_file" ] && [ -f "$bed_file" ]; then
+            args+=(--bed "$bed_file")
+        fi
+        vcf_file="~{select_first([snv_vcf, ""])}"
+        if [ -n "$vcf_file" ] && [ -f "$vcf_file" ]; then
+            args+=(--snv-vcf "$vcf_file")
+        fi
+
+        python3 "~{concordance_script}" "${args[@]}"
+    >>>
+
+    output {
+        File report = "~{prefix}.pair_concordance.json"
+        File sites_tsv = "~{prefix}.pair_concordance.sites.tsv"
+    }
+
+    requirements {
+        container: runtime_cfg.container
+        cpu: runtime_cfg.cpu
+        memory: runtime_cfg.memory
+    }
+}
+
+# 基于 SNV 模块输出 VCF 的 BAF（纯合 ALT REF 比例 + 杂合 BAF 分布）评估交叉污染；
+# Pair 模式下当 VCF 中胚系纯合位点不足时，自动复用 PairConcordance 的胚系位点表补齐。
+task EstimateContamination {
+    input {
+        String prefix
+        File vcf
+        File? supplement_sites_tsv
+        File contamination_script
+        Int min_dp = 30
+        TaskRuntime runtime_cfg
+    }
+
+    command <<<
+        set -euo pipefail
+        args=(
+            -i "~{vcf}"
+            --sample "~{prefix}"
+            --min-dp ~{min_dp}
+            --output-json "~{prefix}.contamination.json"
+            --output-tsv "~{prefix}.contamination.baf.tsv"
+        )
+        sup_file="~{select_first([supplement_sites_tsv, ""])}"
+        if [ -n "$sup_file" ] && [ -f "$sup_file" ]; then
+            args+=(--supplement-sites-tsv "$sup_file")
+        fi
+        python3 "~{contamination_script}" "${args[@]}"
+    >>>
+
+    output {
+        File report = "~{prefix}.contamination.json"
+        File sites_tsv = "~{prefix}.contamination.baf.tsv"
     }
 
     requirements {

@@ -1,7 +1,9 @@
 version 1.2
 
 import "tasks/types.wdl"
+import "tasks/somatic.wdl" as SOMATIC
 import "tasks/chemotherapy.wdl" as CHEMO
+import "tasks/msisensor.wdl" as MSI
 import "subworkflow/sub_bam.wdl" as SUBBAM
 import "subworkflow/sub_qc.wdl" as SUBQC
 import "subworkflow/sub_snv.wdl" as SUBSNV
@@ -18,6 +20,9 @@ struct TumorOnlyPipelineSummary {
     File tumor_bai
     File? bed
     File? tumor_qc
+    File? tumor_fingerprint
+    File contamination_report
+    File msi_report
     File snv_vcf
     File snv_vcf_idx
     File snv_annotated
@@ -51,12 +56,14 @@ workflow TumorOnlyCancer {
         File? hotspot_index
         File? sv_pon_vcf
         File? cnvkit_reference
-        File? ref_flat
+        File? msi_list
+        File? msi_baseline
         File runtime_config = "conf/runtime.16C.json"
     }
 
     Map[String, TaskRuntime] runtime_map = read_json(runtime_config)
     String ref_fasta_name = basename(fasta)
+    File fix_bed_script = "scripts/process_bed.py"
     File snv_filter_script = "scripts/filter_somatic_vcf.py"
     File hotspot_script = "scripts/prepare_mskcc_hotspots.py"
     File sv_filter_script = "scripts/filter_loligo_vcf.py"
@@ -64,6 +71,18 @@ workflow TumorOnlyCancer {
     File igh_regions_json = "data/igh_regions.json"
     File chemo_script = "scripts/chemotherapy_sites.py"
     File chemo_catalog = "data/chemotherapy_sites.tsv"
+    File fingerprint_script = "scripts/sample_fingerprint.py"
+    File pengelly_snp_file = "data/pengelly_snp.txt"
+    File contamination_script = "scripts/estimate_contamination.py"
+
+    if (defined(bed)) {
+        call SOMATIC.FixBed as FixBed {
+            bed = select_first([bed]),
+            fix_bed_script = fix_bed_script,
+            runtime_cfg = if contains_key(runtime_map, "FixBed") then runtime_map["FixBed"] else runtime_map["somatic"]
+        }
+    }
+    File? active_bed = FixBed.fixed_bed
 
     call SUBBAM.SubBam as SubBamTumor {
         prefix = prefix,
@@ -76,17 +95,19 @@ workflow TumorOnlyCancer {
         runtime_config = runtime_config
     }
 
-    if (defined(bed)) {
+    if (defined(active_bed)) {
         call SUBQC.SubQC as SubQCTumor {
             prefix = prefix,
             bam = SubBamTumor.bam,
             bai = SubBamTumor.bai,
-            bed = select_first([bed]),
+            bed = select_first([active_bed]),
             json_report = SubBamTumor.fastq_report,
             markdup_stats = SubBamTumor.stats,
             assembly = assembly,
             fasta = ref_fasta_name,
             ref_dir = ref_dir,
+            fingerprint_script = fingerprint_script,
+            pengelly_snp_file = pengelly_snp_file,
             runtime_config = runtime_config
         }
     }
@@ -96,7 +117,7 @@ workflow TumorOnlyCancer {
         prefix = prefix,
         tumor_bam = SubBamTumor.bam,
         tumor_bai = SubBamTumor.bai,
-        bed = bed,
+        bed = active_bed,
         fasta = ref_fasta_name,
         assembly = assembly,
         ref_dir = ref_dir,
@@ -117,7 +138,7 @@ workflow TumorOnlyCancer {
         prefix = prefix,
         tumor_bam = SubBamTumor.bam,
         tumor_bai = SubBamTumor.bai,
-        bed = bed,
+        bed = active_bed,
         fasta = ref_fasta_name,
         assembly = assembly,
         ref_dir = ref_dir,
@@ -135,9 +156,9 @@ workflow TumorOnlyCancer {
         prefix = prefix,
         tumor_bam = SubBamTumor.bam,
         tumor_bai = SubBamTumor.bai,
-        bed = bed,
+        bed = active_bed,
         reference_cnn = cnvkit_reference,
-        ref_flat = ref_flat,
+        schema_bundle = schema_bundle,
         fasta = ref_fasta_name,
         assembly = assembly,
         ref_dir = ref_dir,
@@ -157,6 +178,27 @@ workflow TumorOnlyCancer {
         runtime_cfg = runtime_map["somatic"]
     }
 
+    call MSI.MsisensorPro as MsisensorPro {
+        prefix = prefix,
+        tumor_bam = SubBamTumor.bam,
+        tumor_bai = SubBamTumor.bai,
+        bed = active_bed,
+        fasta = ref_fasta_name,
+        assembly = assembly,
+        ref_dir = ref_dir,
+        schema_bundle = schema_bundle,
+        msi_list = msi_list,
+        msi_baseline = msi_baseline,
+        runtime_cfg = if contains_key(runtime_map, "MsisensorPro") then runtime_map["MsisensorPro"] else runtime_map["somatic"]
+    }
+
+    call SOMATIC.EstimateContamination as EstimateContamination {
+        prefix = prefix,
+        vcf = SubSNV.filtered_vcf,
+        contamination_script = contamination_script,
+        runtime_cfg = runtime_map["somatic"]
+    }
+
     output {
         File summary = write_json(
             TumorOnlyPipelineSummary {
@@ -166,8 +208,11 @@ workflow TumorOnlyCancer {
                 version: "v0.0.1",
                 tumor_bam: SubBamTumor.bam,
                 tumor_bai: SubBamTumor.bai,
-                bed: bed,
+                bed: active_bed,
                 tumor_qc: SubQCTumor.qc_report,
+                tumor_fingerprint: SubQCTumor.fingerprint_json,
+                contamination_report: EstimateContamination.report,
+                msi_report: MsisensorPro.msi_report,
                 snv_vcf: SubSNV.filtered_vcf,
                 snv_vcf_idx: SubSNV.filtered_vcf_idx,
                 snv_annotated: SubSNV.annotated_vcf,

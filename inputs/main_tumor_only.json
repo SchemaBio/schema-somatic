@@ -16,6 +16,5 @@
     "TumorOnlyCancer.hotspot_index": null,
     "TumorOnlyCancer.sv_pon_vcf": null,
     "TumorOnlyCancer.cnvkit_reference": null,
-    "TumorOnlyCancer.ref_flat": null,
     "TumorOnlyCancer.runtime_config": "/path/to/schema-somatic/conf/runtime.16C.json"
 }

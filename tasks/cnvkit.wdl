@@ -2,15 +2,15 @@ version 1.2
 
 import "types.wdl"
 
-# 生成 target/antitarget 区间（参考 NCCL_Cancer_Bio：access -> target -> antitarget）。
-# 自动去除 excludeble.bed 的 CRLF，并按参考基因组 .fai 统一染色体 chr 前缀。
+# 生成 target/antitarget 区间（对齐 schema-germline：FixBed -> 与 Gencode 带注释 BED 取交集 -> access/antitarget）。
+# 自动去除 excludeble.bed 的 CRLF，按参考基因组 .fai 统一染色体 chr 前缀并仅保留主核染色体（1-22, X, Y）。
 task CNVKitAntitarget {
     input {
         String prefix
         String fasta
         String assembly
         File? target_bed
-        File? ref_flat
+        Directory? schema_bundle
         Directory ref_dir
         TaskRuntime runtime_cfg
     }
@@ -21,6 +21,7 @@ task CNVKitAntitarget {
         "GRCh37": "/app/cnvkit/data/hg19_excludeble.bed"
     }
     String? resolved_exclude_bed = if contains_key(exclude_bed_map, assembly) then exclude_bed_map[assembly] else None
+    String? gencode_target_bed = if defined(schema_bundle) && defined(resolved_exclude_bed) then join_paths(select_first([schema_bundle]), "Gencode.~{assembly}.cnvkit.target.bed") else None
 
     command <<<
         set -euo pipefail
@@ -49,6 +50,7 @@ task CNVKitAntitarget {
             use_chr=1
         fi
 
+        # 统一 chr 前缀并仅保留主核染色体（1-22, X, Y），过滤 GL*/KI*/alt/random/MT 等补充 contig
         normalize_bed() {
             local src="$1"
             local dst="$2"
@@ -56,13 +58,10 @@ task CNVKitAntitarget {
             awk -v want_chr="$want_chr" 'BEGIN{FS=OFS="\t"} {
                 sub(/\r$/, "")
                 if ($0 == "" || $0 ~ /^(#|track|browser)/) next
-                if (want_chr == 1) {
-                    if ($1 == "MT") $1 = "chrM"
-                    else if ($1 !~ /^chr/) $1 = "chr" $1
-                } else {
-                    if ($1 == "chrM") $1 = "MT"
-                    else if ($1 ~ /^chr/) sub(/^chr/, "", $1)
-                }
+                c = $1
+                sub(/^chr/, "", c)
+                if (c !~ /^([1-9]|1[0-9]|2[0-2]|X|Y)$/) next
+                $1 = (want_chr == 1) ? ("chr" c) : c
                 if (NF >= 3 && $3 == $2) $3 = $2 + 1
                 print
             }' "$src" > "$dst"
@@ -71,11 +70,17 @@ task CNVKitAntitarget {
         normalize_bed "$excludeble_bed" excludeble.norm.bed "$use_chr"
         normalize_bed "$raw_target" target.input.bed "$use_chr"
 
-        cnvkit.py access "~{ref_fasta}" -x excludeble.norm.bed -o access.bed
+        cnvkit.py access "~{ref_fasta}" -x excludeble.norm.bed -o access.raw.bed
+        normalize_bed access.raw.bed access.bed "$use_chr"
 
-        ref_flat_file="~{select_first([ref_flat, ""])}"
-        if [ -n "$ref_flat_file" ]; then
-            cnvkit.py target target.input.bed --annotate "$ref_flat_file" --short-names -o "~{prefix}.target.bed"
+        gencode_bed="~{select_first([gencode_target_bed, ""])}"
+        if [ -n "$gencode_bed" ] && [ -f "$gencode_bed" ]; then
+            normalize_bed "$gencode_bed" gencode.norm.bed "$use_chr"
+            bedtools intersect -b target.input.bed -a gencode.norm.bed -wa -u > "~{prefix}.target.bed"
+            if [ ! -s "~{prefix}.target.bed" ]; then
+                echo "[WARN] Gencode target intersection is empty; falling back to input BED targets." >&2
+                cnvkit.py target target.input.bed -o "~{prefix}.target.bed"
+            fi
         else
             cnvkit.py target target.input.bed -o "~{prefix}.target.bed"
         fi
@@ -265,37 +270,82 @@ task CNVKitFix {
     }
 }
 
-# 同时执行划窗级（call .cnr）与片段级（segment -> call）拷贝数推断，
-# 并按精确 CN = 2 * 2^log2 导出供 CNVAnno 注释的 Amplification/Deletion TSV。
+# 同时执行划窗级（call .cnr）与片段级（segment --drop-low-coverage -> call）拷贝数推断：
+# 1. 自动通过 cnvkit.py sex 识别样本性别并传入 -x，修正男性 chrX 单倍体基线、跳过女性 chrY；
+# 2. 仅保留标准主核染色体（1-22, X, Y），过滤 GL*/KI*/alt/random/MT 等补充 contig；
+# 3. 片段级与划窗级采用独立阈值（片段级多探针低方差、支持中等拷贝数/低纯度扩增与杂合缺失；划窗级作局灶外显子级补充）。
 task CNVKitCall {
     input {
         String prefix
         File cnr
         String seg_method = "cbs"
-        Float amp_cn_threshold = 4.0
-        Float del_cn_threshold = 1.0
+        Boolean drop_low_coverage = true
+        Float amp_cn_threshold = 3.0
+        Float del_cn_threshold = 1.2
+        Float bin_amp_cn_threshold = 3.5
+        Float bin_del_cn_threshold = 1.0
+        Int min_segment_probes = 3
         TaskRuntime runtime_cfg
     }
 
     command <<<
         set -euo pipefail
 
-        cnvkit.py call "~{cnr}" -o "~{prefix}.bin.call.cns"
-        cnvkit.py segment "~{cnr}" -m "~{seg_method}" -p ~{runtime_cfg.cpu} -o "~{prefix}.cns"
-        cnvkit.py call "~{prefix}.cns" -o "~{prefix}.call.cns"
+        # 从 cnr 推断样本性别（Male/Female），无需依赖 panel 是否覆盖 SRY
+        raw_sex="$(cnvkit.py sex "~{cnr}" 2>/dev/null | awk 'NR==2 {print tolower($2)}' || true)"
+        call_bin_args=("~{cnr}" -o "~{prefix}.bin.call.cns")
+        call_seg_args=("~{prefix}.cns" -o "~{prefix}.call.cns")
+        if [ "$raw_sex" = "male" ] || [ "$raw_sex" = "female" ]; then
+            sample_sex="$raw_sex"
+            call_bin_args+=(-x "$sample_sex")
+            call_seg_args+=(-x "$sample_sex")
+        fi
+        echo "Inferred sample sex from cnr: ${sample_sex}" >&2
+
+        seg_args=(-m "~{seg_method}" -p ~{runtime_cfg.cpu} -o "~{prefix}.cns")
+        if [ "~{if drop_low_coverage then "true" else "false"}" = "true" ]; then
+            seg_args+=(--drop-low-coverage)
+        fi
+
+        cnvkit.py call "${call_bin_args[@]}"
+        cnvkit.py segment "~{cnr}" "${seg_args[@]}"
+        cnvkit.py call "${call_seg_args[@]}"
 
         python3 - "~{prefix}.call.cns" "~{prefix}.cnv.segment.tsv" \
             "~{prefix}.bin.call.cns" "~{prefix}.cnv.bin.tsv" \
-            ~{amp_cn_threshold} ~{del_cn_threshold} <<'PY'
+            ~{amp_cn_threshold} ~{del_cn_threshold} \
+            ~{bin_amp_cn_threshold} ~{bin_del_cn_threshold} \
+            ~{min_segment_probes} "$sample_sex" <<'PY'
         import csv
         import math
+        import re
         import sys
 
-        seg_in, seg_out, bin_in, bin_out, amp_thr, del_thr = sys.argv[1:]
-        amp_thr = float(amp_thr)
-        del_thr = float(del_thr)
+        (
+            seg_in,
+            seg_out,
+            bin_in,
+            bin_out,
+            seg_amp_s,
+            seg_del_s,
+            bin_amp_s,
+            bin_del_s,
+            min_probes_s,
+            sample_sex,
+        ) = sys.argv[1:]
+        seg_amp_thr = float(seg_amp_s)
+        seg_del_thr = float(seg_del_s)
+        bin_amp_thr = float(bin_amp_s)
+        bin_del_thr = float(bin_del_s)
+        min_seg_probes = int(min_probes_s)
 
-        def export_calls(src, dst):
+        PRIMARY_RE = re.compile(r"^([1-9]|1[0-9]|2[0-2]|X|Y)$")
+
+        def norm_primary(chrom: str):
+            c = chrom[3:] if chrom.startswith("chr") else chrom
+            return c if PRIMARY_RE.match(c) else None
+
+        def export_calls(src, dst, amp_thr, del_thr, min_probes):
             out_fields = ["chromosome", "start", "end", "cnv_type", "gene", "log2", "cn", "cn_exact", "depth", "probes", "weight"]
             kept = 0
             with open(src, "r", encoding="utf-8") as fin, open(dst, "w", encoding="utf-8", newline="") as fout:
@@ -305,6 +355,10 @@ task CNVKitCall {
                 if not reader.fieldnames:
                     return 0
                 for row in reader:
+                    raw_chrom = (row.get("chromosome") or "").strip()
+                    norm_c = norm_primary(raw_chrom)
+                    if norm_c is None:
+                        continue
                     gene = (row.get("gene") or "").strip()
                     if gene == "Antitarget":
                         continue
@@ -312,20 +366,43 @@ task CNVKitCall {
                         start = int(row["start"])
                         end = int(row["end"])
                         log2 = float(row["log2"])
+                        probes = int(float(row.get("probes") or 1))
                     except (KeyError, TypeError, ValueError):
                         continue
                     if start < 0 or end <= start or not math.isfinite(log2):
                         continue
+                    if probes < min_probes:
+                        continue
+
+                    # CNVkit 默认构建女性二倍体参考（X 参考倍性=2，Y 参考倍性=1）。
+                    if norm_c == "Y":
+                        if sample_sex != "male":
+                            continue
+                        ref_cn, exp_cn = 1.0, 1.0
+                    elif norm_c == "X":
+                        ref_cn = 2.0
+                        exp_cn = 1.0 if sample_sex == "male" else 2.0
+                    else:
+                        ref_cn, exp_cn = 2.0, 2.0
+
                     # 防止极端 log2 值导致幂运算溢出
-                    cn_exact = 2.0 * (2.0 ** min(log2, 50.0))
-                    if cn_exact >= amp_thr:
+                    cn_exact = ref_cn * (2.0 ** min(log2, 50.0))
+                    if exp_cn == 2.0:
+                        eff_amp = amp_thr
+                        eff_del = del_thr
+                    else:
+                        # 男性单倍体 X/Y：至少 +1 完整拷贝（>=2.0）判扩增；<=0.5x 期望倍性判纯合缺失
+                        eff_amp = max(amp_thr * 0.5, 2.0)
+                        eff_del = del_thr * 0.5
+
+                    if cn_exact >= eff_amp:
                         cnv_type = "Amplification"
-                    elif cn_exact <= del_thr:
+                    elif cn_exact <= eff_del:
                         cnv_type = "Deletion"
                     else:
                         continue
                     writer.writerow([
-                        row.get("chromosome", ""),
+                        raw_chrom,
                         start,
                         end,
                         cnv_type,
@@ -334,15 +411,19 @@ task CNVKitCall {
                         row.get("cn", ""),
                         f"{cn_exact:.4f}",
                         row.get("depth", ""),
-                        row.get("probes", "1"),
+                        str(probes),
                         row.get("weight", ""),
                     ])
                     kept += 1
             return kept
 
-        seg_n = export_calls(seg_in, seg_out)
-        bin_n = export_calls(bin_in, bin_out)
-        print(f"Exported {seg_n} segment CNV calls and {bin_n} bin CNV calls (AMP>={amp_thr}, DEL<={del_thr})", file=sys.stderr)
+        seg_n = export_calls(seg_in, seg_out, seg_amp_thr, seg_del_thr, min_seg_probes)
+        bin_n = export_calls(bin_in, bin_out, bin_amp_thr, bin_del_thr, 1)
+        print(
+            f"Exported {seg_n} segment CNV calls (AMP>={seg_amp_thr}, DEL<={seg_del_thr}, probes>={min_seg_probes}) "
+            f"and {bin_n} bin CNV calls (AMP>={bin_amp_thr}, DEL<={bin_del_thr}) [sex={sample_sex}]",
+            file=sys.stderr,
+        )
         PY
     >>>
 

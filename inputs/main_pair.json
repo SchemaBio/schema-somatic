@@ -22,6 +22,5 @@
     "PairCancer.hotspot_vcf": null,
     "PairCancer.hotspot_index": null,
     "PairCancer.sv_pon_vcf": null,
-    "PairCancer.ref_flat": null,
     "PairCancer.runtime_config": "/path/to/schema-somatic/conf/runtime.16C.json"
 }
