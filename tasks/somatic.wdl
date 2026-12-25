@@ -76,7 +76,11 @@ task QCReport {
             "coverage_gt_0x": deduplicated.get("gt_0x"),
             "coverage_gte_30x": deduplicated.get("gte_30x"),
             "coverage_gte_100x": deduplicated.get("gte_100x"),
+            "coverage_gte_200x": deduplicated.get("custom", {}).get("gte_200x"),
+            "coverage_gte_500x": deduplicated.get("custom", {}).get("gte_500x"),
             "coverage_gte_1000x": deduplicated.get("custom", {}).get("gte_1000x"),
+            "coverage_gte_3000x": deduplicated.get("custom", {}).get("gte_3000x"),
+            "coverage_gte_10000x": deduplicated.get("custom", {}).get("gte_10000x"),
             "coverage_gt_0_2_avg": target.get("coverage", {}).get("gt_0_2_avg"),
         }
         count = int(Path(sry).read_text())

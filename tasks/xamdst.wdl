@@ -15,7 +15,7 @@ task Xamdst {
         set -euo pipefail
         ln -s "~{bam}" input.bam
         ln -s "~{bai}" input.bam.bai
-        xamdst -p "~{bed}" -o result --threads ~{runtime_cfg.cpu} --cutoffdepth 1000 input.bam
+        xamdst -p "~{bed}" -o result --threads ~{runtime_cfg.cpu} --cutoffdepth 200,500,1000,3000,10000 input.bam
         cp result/coverage.report.json "~{prefix}.xamdst.report.json"
     >>>
 
