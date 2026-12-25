@@ -206,6 +206,7 @@ def main() -> None:
     parser.add_argument("--min-gene-exons", type=int, default=2, help="Min covered exons for gene-level call (default: 2)")
     parser.add_argument("--min-gene-z", type=float, default=3.0, help="Min |z-score| for gene-level call (default: 3.0)")
     parser.add_argument("--min-exon-run-z", type=float, default=3.5, help="Min |z-score| for multi-exon focal call (default: 3.5)")
+    parser.add_argument("--emit-all", action="store_true", help="Also write unfiltered *.cnv.gene.all.tsv and *.cnv.exon.all.tsv with soft_filter tags")
     parser.add_argument("--out-prefix", required=True, type=Path, help="Output file prefix")
     args = parser.parse_args()
 
@@ -267,6 +268,8 @@ def main() -> None:
 
     gene_calls: List[Dict] = []
     exon_calls: List[Dict] = []
+    gene_all_rows: List[Dict] = []
+    exon_all_rows: List[Dict] = []
 
     for (chrom, gene), raw_bins in sorted(by_gene.items(), key=lambda x: (int(x[0][0]) if x[0][0].isdigit() else 99, x[0][0], x[0][1])):
         if chrom == "Y" and sample_sex != "male":
@@ -311,48 +314,156 @@ def main() -> None:
         n_exons = len(exons)
         tx = exons[0]["transcript"]
         cyto = exons[0]["cytoband"]
+        gene_med_l2 = median([e["log2"] for e in exons]) or exp_log2
 
-        # --- 1. Gene-level call ---
-        if n_exons >= args.min_gene_exons:
-            g_l2 = weighted_mean([(e["log2"], e["weight"]) for e in exons])
-            g_cn = ref_cn * (2.0 ** min(g_l2, 20.0))
-            g_cls = classify_cn(g_cn, exp_cn, args.hom_del_cn, args.het_del_cn, args.gain_cn, args.amp_cn)
-            se = sigma / math.sqrt(n_exons)
-            z = (g_l2 - exp_log2) / se
+        # --- 1. Gene-level call (compute for all covered genes, emit filtered + optional all) ---
+        g_l2 = weighted_mean([(e["log2"], e["weight"]) for e in exons])
+        g_cn = ref_cn * (2.0 ** min(g_l2, 20.0))
+        g_cls = classify_cn(g_cn, exp_cn, args.hom_del_cn, args.het_del_cn, args.gain_cn, args.amp_cn)
+        se = sigma / math.sqrt(n_exons)
+        z = (g_l2 - exp_log2) / se
+        g_weight_sum = sum(e["weight"] for e in exons)
+        g_mean_depth = sum(e["depth"] for e in exons) / n_exons
 
-            if g_cls in {"HOM_DEL", "HET_DEL"}:
-                aff = [e["exon"] for e in exons if e["cls"] in {"HOM_DEL", "HET_DEL"}]
-            elif g_cls in {"GAIN", "AMP"}:
-                aff = [e["exon"] for e in exons if e["cls"] in {"GAIN", "AMP"}]
-            else:
-                aff = []
+        if g_cls in {"HOM_DEL", "HET_DEL"}:
+            aff = [e["exon"] for e in exons if e["cls"] in {"HOM_DEL", "HET_DEL"}]
+        elif g_cls in {"GAIN", "AMP"}:
+            aff = [e["exon"] for e in exons if e["cls"] in {"GAIN", "AMP"}]
+        else:
+            aff = []
 
-            frac_aff = len(aff) / n_exons
-            if g_cls != "NEUTRAL" and abs(z) >= args.min_gene_z and (frac_aff >= 0.60 or g_cls in {"HOM_DEL", "AMP"}):
-                gene_calls.append(
-                    {
-                        "chrom": chrom,
-                        "start": min(e["start"] for e in exons),
-                        "end": max(e["end"] for e in exons),
-                        "gene": gene,
-                        "transcript": tx,
-                        "cytoband": cyto,
-                        "cnv_call": g_cls,
-                        "scope": "FULL_GENE" if frac_aff >= 0.80 else "PARTIAL_GENE",
-                        "exon_range": format_exon_range(aff if aff else [e["exon"] for e in exons]),
-                        "affected_exons": len(aff),
-                        "total_exons": n_exons,
-                        "log2_mean": round(g_l2, 4),
-                        "cn_exact": round(g_cn, 3),
-                        "expected_cn": int(exp_cn),
-                        "z_score": round(z, 2),
-                        "mean_depth": round(sum(e["depth"] for e in exons) / n_exons, 1),
-                    }
-                )
+        frac_aff = len(aff) / n_exons
+        g_reasons: List[str] = []
+        if n_exons < args.min_gene_exons:
+            g_reasons.append("low_exon_count")
+        if g_cls == "NEUTRAL":
+            g_reasons.append("neutral_cn")
+        if abs(z) < args.min_gene_z:
+            g_reasons.append("low_z_score")
+        if g_cls != "NEUTRAL" and frac_aff < 0.60 and g_cls not in {"HOM_DEL", "AMP"}:
+            g_reasons.append("low_affected_fraction")
+        g_pass = len(g_reasons) == 0
+        g_scope = "FULL_GENE" if (frac_aff >= 0.80 or g_cls == "NEUTRAL") else "PARTIAL_GENE"
+        g_exon_range = format_exon_range(aff if aff else [e["exon"] for e in exons])
+
+        if args.emit_all:
+            gene_all_rows.append(
+                {
+                    "chrom": chrom,
+                    "start": min(e["start"] for e in exons),
+                    "end": max(e["end"] for e in exons),
+                    "gene": gene,
+                    "transcript": tx,
+                    "cytoband": cyto,
+                    "is_primary_chrom": "true",
+                    "sample_sex": sample_sex,
+                    "raw_call": g_cls,
+                    "scope": g_scope,
+                    "exon_range": g_exon_range,
+                    "affected_exons": len(aff),
+                    "total_exons": n_exons,
+                    "affected_fraction": round(frac_aff, 4),
+                    "log2_mean": round(g_l2, 4),
+                    "delta_vs_gene_log2": round(g_l2 - gene_med_l2, 4),
+                    "cn_exact": round(g_cn, 3),
+                    "expected_cn": int(exp_cn),
+                    "z_score": round(z, 2),
+                    "mean_depth": round(g_mean_depth, 1),
+                    "weight_sum": round(g_weight_sum, 3),
+                    "soft_filter": "PASS" if g_pass else ";".join(g_reasons),
+                }
+            )
+
+        if g_pass:
+            gene_calls.append(
+                {
+                    "chrom": chrom,
+                    "start": min(e["start"] for e in exons),
+                    "end": max(e["end"] for e in exons),
+                    "gene": gene,
+                    "transcript": tx,
+                    "cytoband": cyto,
+                    "cnv_call": g_cls,
+                    "scope": g_scope,
+                    "exon_range": g_exon_range,
+                    "affected_exons": len(aff),
+                    "total_exons": n_exons,
+                    "log2_mean": round(g_l2, 4),
+                    "cn_exact": round(g_cn, 3),
+                    "expected_cn": int(exp_cn),
+                    "z_score": round(z, 2),
+                    "mean_depth": round(g_mean_depth, 1),
+                }
+            )
 
         # --- 2. Exon-level / sub-genic contiguous run call ---
-        gene_med_l2 = median([e["log2"] for e in exons]) or exp_log2
-        # Identify runs of deletions (HOM_DEL / HET_DEL) or amplifications (GAIN / AMP)
+        def evaluate_exon_run(run_exons: List[Dict], direction: str, allowed_set: set) -> Tuple[bool, List[str], Dict]:
+            k = len(run_exons)
+            r_l2 = weighted_mean([(e["log2"], e["weight"]) for e in run_exons])
+            r_cn = ref_cn * (2.0 ** min(r_l2, 20.0))
+            r_cls = classify_cn(r_cn, exp_cn, args.hom_del_cn, args.het_del_cn, args.gain_cn, args.amp_cn)
+            r_z = (r_l2 - exp_log2) / (sigma / math.sqrt(k))
+            delta_gene = r_l2 - gene_med_l2
+            scope = "FULL_GENE" if k >= max(1, int(math.ceil(0.85 * n_exons))) else "SUBGENIC_EXON"
+            scale = exp_cn / 2.0
+
+            reasons: List[str] = []
+            if r_cls not in allowed_set:
+                reasons.append("neutral_cn")
+            if k >= 3:
+                if abs(r_z) < args.min_exon_run_z:
+                    reasons.append("low_z_score")
+            elif k == 2:
+                if abs(r_z) < args.min_exon_run_z:
+                    reasons.append("low_z_score")
+                if r_cls in allowed_set and scope != "FULL_GENE" and r_cls not in {"HOM_DEL", "AMP"}:
+                    if r_cls == "HET_DEL" and r_cn > 1.20 * scale:
+                        reasons.append("subgenic_2exon_cn_threshold")
+                    elif r_cls == "GAIN" and r_cn < 3.20 * scale:
+                        reasons.append("subgenic_2exon_cn_threshold")
+            else:
+                if r_cls == "HOM_DEL":
+                    if r_cn > 0.45 * scale:
+                        reasons.append("single_exon_cn_threshold")
+                    if abs(r_z) < 5.0:
+                        reasons.append("low_z_score")
+                elif r_cls == "AMP":
+                    if r_cn < 6.0 * scale:
+                        reasons.append("single_exon_cn_threshold")
+                    if abs(r_z) < 5.0:
+                        reasons.append("low_z_score")
+                else:
+                    reasons.append("single_exon_non_extreme")
+
+            row_payload = {
+                "chrom": chrom,
+                "start": min(e["start"] for e in run_exons),
+                "end": max(e["end"] for e in run_exons),
+                "gene": gene,
+                "transcript": tx,
+                "cytoband": cyto,
+                "is_primary_chrom": "true",
+                "sample_sex": sample_sex,
+                "raw_call": r_cls,
+                "cnv_call": r_cls,
+                "scope": scope,
+                "exon_range": format_exon_range([e["exon"] for e in run_exons]),
+                "affected_exons": k,
+                "total_exons": n_exons,
+                "affected_fraction": round(k / n_exons, 4),
+                "log2_mean": round(r_l2, 4),
+                "delta_vs_gene_log2": round(delta_gene, 4),
+                "cn_exact": round(r_cn, 3),
+                "expected_cn": int(exp_cn),
+                "z_score": round(r_z, 2),
+                "mean_depth": round(sum(e["depth"] for e in run_exons) / k, 1),
+                "weight_sum": round(sum(e["weight"] for e in run_exons), 3),
+                "soft_filter": "PASS" if len(reasons) == 0 else ";".join(reasons),
+            }
+            return len(reasons) == 0, reasons, row_payload
+
+        # Strict run detection (100% identical to original behavior for *.cnv.exon.tsv)
+        strict_keys = set()
         for direction, allowed in (("DEL", {"HOM_DEL", "HET_DEL"}), ("AMP", {"GAIN", "AMP"})):
             i = 0
             while i < n_exons:
@@ -378,57 +489,65 @@ def main() -> None:
                         break
 
                 run = exons[i : j + 1]
-                k = len(run)
-                r_l2 = weighted_mean([(e["log2"], e["weight"]) for e in run])
-                r_cn = ref_cn * (2.0 ** min(r_l2, 20.0))
-                r_cls = classify_cn(r_cn, exp_cn, args.hom_del_cn, args.het_del_cn, args.gain_cn, args.amp_cn)
-                r_z = (r_l2 - exp_log2) / (sigma / math.sqrt(k))
-                delta_gene = r_l2 - gene_med_l2
-
-                scope = "FULL_GENE" if k >= max(1, int(math.ceil(0.85 * n_exons))) else "SUBGENIC_EXON"
-                keep = False
-                if k >= 3 and r_cls in allowed and abs(r_z) >= args.min_exon_run_z:
-                    keep = True
-                elif k == 2 and r_cls in allowed and abs(r_z) >= args.min_exon_run_z:
-                    # Full-gene 2-exon events (e.g. CDKN2B) use standard thresholds;
-                    # 2-exon sub-genic runs inside larger genes require slightly stronger CN shift
-                    # to avoid pseudogene/segmental-duplication borderline noise (e.g. NF1/FCGR2B).
-                    scale = exp_cn / 2.0
-                    if scope == "FULL_GENE" or r_cls in {"HOM_DEL", "AMP"}:
-                        keep = True
-                    elif r_cls == "HET_DEL" and r_cn <= 1.20 * scale:
-                        keep = True
-                    elif r_cls == "GAIN" and r_cn >= 3.20 * scale:
-                        keep = True
-                elif k == 1 and (
-                    (r_cls == "HOM_DEL" and r_cn <= 0.45 * (exp_cn / 2.0) and abs(r_z) >= 5.0)
-                    or (r_cls == "AMP" and r_cn >= 6.0 * (exp_cn / 2.0) and abs(r_z) >= 5.0)
-                ):
-                    keep = True
-
+                keep, _, payload = evaluate_exon_run(run, direction, allowed)
+                if args.emit_all:
+                    key = (direction, payload["exon_range"])
+                    if key not in strict_keys:
+                        strict_keys.add(key)
+                        exon_all_rows.append(payload)
                 if keep:
                     exon_calls.append(
                         {
-                            "chrom": chrom,
-                            "start": min(e["start"] for e in run),
-                            "end": max(e["end"] for e in run),
-                            "gene": gene,
-                            "transcript": tx,
-                            "cytoband": cyto,
-                            "cnv_call": r_cls,
-                            "scope": scope,
-                            "exon_range": format_exon_range([e["exon"] for e in run]),
-                            "affected_exons": k,
-                            "total_exons": n_exons,
-                            "log2_mean": round(r_l2, 4),
-                            "delta_vs_gene_log2": round(delta_gene, 4),
-                            "cn_exact": round(r_cn, 3),
-                            "expected_cn": int(exp_cn),
-                            "z_score": round(r_z, 2),
-                            "mean_depth": round(sum(e["depth"] for e in run) / k, 1),
+                            "chrom": payload["chrom"],
+                            "start": payload["start"],
+                            "end": payload["end"],
+                            "gene": payload["gene"],
+                            "transcript": payload["transcript"],
+                            "cytoband": payload["cytoband"],
+                            "cnv_call": payload["cnv_call"],
+                            "scope": payload["scope"],
+                            "exon_range": payload["exon_range"],
+                            "affected_exons": payload["affected_exons"],
+                            "total_exons": payload["total_exons"],
+                            "log2_mean": payload["log2_mean"],
+                            "delta_vs_gene_log2": payload["delta_vs_gene_log2"],
+                            "cn_exact": payload["cn_exact"],
+                            "expected_cn": payload["expected_cn"],
+                            "z_score": payload["z_score"],
+                            "mean_depth": payload["mean_depth"],
                         }
                     )
                 i = j + 1
+
+        # Relaxed seed scan for --emit-all (CN <= 1.50 or CN >= 2.50 scaled to ploidy)
+        # so sub-threshold borderline exon runs remain visible for platform-side tuning.
+        if args.emit_all:
+            scale = exp_cn / 2.0
+            relaxed_del_cn = 1.50 * scale
+            relaxed_amp_cn = 2.50 * scale
+            for direction, allowed, pred in (
+                ("DEL", {"HOM_DEL", "HET_DEL"}, lambda e: e["cn_exact"] <= relaxed_del_cn),
+                ("AMP", {"GAIN", "AMP"}, lambda e: e["cn_exact"] >= relaxed_amp_cn),
+            ):
+                i = 0
+                while i < n_exons:
+                    if not pred(exons[i]):
+                        i += 1
+                        continue
+                    j = i
+                    while j + 1 < n_exons and pred(exons[j + 1]):
+                        j += 1
+                    run = exons[i : j + 1]
+                    _, _, payload = evaluate_exon_run(run, direction, allowed)
+                    key = (direction, payload["exon_range"])
+                    if key not in strict_keys:
+                        strict_keys.add(key)
+                        # If a relaxed seed run happens to cross strict thresholds only after merging
+                        # non-strict border exons, mark it as relaxed_seed unless it was already found strictly.
+                        if payload["soft_filter"] == "PASS":
+                            payload["soft_filter"] = "relaxed_seed"
+                        exon_all_rows.append(payload)
+                    i = j + 1
 
     # Also ensure full-gene / sub-genic exon calls that didn't meet whole-gene average
     # (e.g., SMC3 Exon8-25 where 18/29 exons are amplified) are visible in gene summary if partial.
@@ -441,6 +560,12 @@ def main() -> None:
         "chrom", "start", "end", "gene", "transcript", "cytoband", "cnv_call", "scope",
         "exon_range", "affected_exons", "total_exons", "log2_mean", "delta_vs_gene_log2",
         "cn_exact", "expected_cn", "z_score", "mean_depth",
+    ]
+    all_fields = [
+        "chrom", "start", "end", "gene", "transcript", "cytoband", "is_primary_chrom",
+        "sample_sex", "raw_call", "scope", "exon_range", "affected_exons", "total_exons",
+        "affected_fraction", "log2_mean", "delta_vs_gene_log2", "cn_exact",
+        "expected_cn", "z_score", "mean_depth", "weight_sum", "soft_filter",
     ]
 
     args.out_prefix.parent.mkdir(parents=True, exist_ok=True)
@@ -456,6 +581,17 @@ def main() -> None:
         w.writeheader()
         w.writerows(exon_calls)
 
+    if args.emit_all:
+        with open(f"{pfx}.cnv.gene.all.tsv", "w", encoding="utf-8", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=all_fields, delimiter="\t", lineterminator="\n", extrasaction="ignore")
+            w.writeheader()
+            w.writerows(gene_all_rows)
+
+        with open(f"{pfx}.cnv.exon.all.tsv", "w", encoding="utf-8", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=all_fields, delimiter="\t", lineterminator="\n", extrasaction="ignore")
+            w.writeheader()
+            w.writerows(exon_all_rows)
+
     summary = {
         "sample": args.sample,
         "inferred_sex": sample_sex,
@@ -465,6 +601,8 @@ def main() -> None:
         "genes_evaluated": len(by_gene),
         "gene_cnv_count": len(gene_calls),
         "exon_cnv_count": len(exon_calls),
+        "gene_all_count": len(gene_all_rows) if args.emit_all else None,
+        "exon_all_count": len(exon_all_rows) if args.emit_all else None,
         "gene_calls": gene_calls,
         "exon_calls": exon_calls,
     }

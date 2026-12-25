@@ -30,10 +30,13 @@ struct TumorOnlyPipelineSummary {
     File sv_annotated
     File sv_report
     File cnv_raw
+    File cnv_segment_calls
     File cnv_segment
     File cnv_bin
     File cnv_gene
     File cnv_exon
+    File cnv_gene_all
+    File cnv_exon_all
     File chemotherapy_report
 }
 
@@ -210,10 +213,13 @@ workflow TumorOnlyCancer {
                 sv_annotated: SubSV.annotated_sv_vcf,
                 sv_report: SubSV.sv_report,
                 cnv_raw: SubCNV.cnv_ratios,
+                cnv_segment_calls: SubCNV.cnv_segment_calls,
                 cnv_segment: SubCNV.cnv_segment_anno,
                 cnv_bin: SubCNV.cnv_bin_anno,
                 cnv_gene: SubCNV.cnv_gene,
                 cnv_exon: SubCNV.cnv_exon,
+                cnv_gene_all: SubCNV.cnv_gene_all,
+                cnv_exon_all: SubCNV.cnv_exon_all,
                 chemotherapy_report: SubOther1.chemotherapy_report
             }
         )

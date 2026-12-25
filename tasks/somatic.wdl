@@ -623,6 +623,7 @@ task CallGeneExonCnv {
             --het-del-cn ~{het_del_cn}
             --gain-cn ~{gain_cn}
             --amp-cn ~{amp_cn}
+            --emit-all
             --out-prefix "~{prefix}"
         )
         gbed="~{select_first([gencode_bed, ""])}"
@@ -635,6 +636,8 @@ task CallGeneExonCnv {
     output {
         File gene_cnv_tsv = "~{prefix}.cnv.gene.tsv"
         File exon_cnv_tsv = "~{prefix}.cnv.exon.tsv"
+        File gene_cnv_all_tsv = "~{prefix}.cnv.gene.all.tsv"
+        File exon_cnv_all_tsv = "~{prefix}.cnv.exon.all.tsv"
         File summary_json = "~{prefix}.cnv.gene_exon.json"
     }
 

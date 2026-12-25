@@ -148,6 +148,8 @@ workflow SubCNV {
         File cnv_bin_anno = CNVAnnoBin.cnv_anno_result
         File cnv_gene = CallGeneExonCnv.gene_cnv_tsv
         File cnv_exon = CallGeneExonCnv.exon_cnv_tsv
+        File cnv_gene_all = CallGeneExonCnv.gene_cnv_all_tsv
+        File cnv_exon_all = CallGeneExonCnv.exon_cnv_all_tsv
         File cnv_gene_exon_json = CallGeneExonCnv.summary_json
     }
 }
