@@ -29,6 +29,7 @@ workflow SubSNV {
         File filter_script
         File hotspot_script
         Boolean use_hg19_snv_resources = true
+        Boolean relaxed_snv_candidates = true
         Int max_reads_per_alignment_start = 0
         File runtime_config
     }
@@ -84,6 +85,7 @@ workflow SubSNV {
             hotspot_vcf = hotspot_input,
             hotspot_index = hotspot_index_input,
             max_reads_per_alignment_start = max_reads_per_alignment_start,
+            relaxed_snv_candidates = relaxed_snv_candidates,
             runtime_cfg = runtime_map["ProposeVariants"]
         }
     }
@@ -102,6 +104,7 @@ workflow SubSNV {
             hotspot_vcf = hotspot_input,
             hotspot_index = hotspot_index_input,
             max_reads_per_alignment_start = max_reads_per_alignment_start,
+            relaxed_snv_candidates = relaxed_snv_candidates,
             runtime_cfg = runtime_map["ProposeVariants"]
         }
     }
@@ -141,6 +144,7 @@ workflow SubSNV {
     call SOMATIC.FilterSomaticVcf as FilterSomaticVcf {
         prefix = prefix,
         vcf = MergePhasedVcfs.merged_vcf,
+        hotspot_vcf = hotspot_input,
         filter_script = filter_script,
         is_paired = is_paired,
         has_germline_resource = has_germline_resource,

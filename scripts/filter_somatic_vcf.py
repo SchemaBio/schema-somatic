@@ -61,6 +61,37 @@ def open_text_write(path: Path) -> TextIO:
     return path.open("w", encoding="utf-8")
 
 
+def hotspot_key(chrom: str, pos: int, ref: str, alt: str) -> Tuple[str, int, str, str]:
+    """Compare individual alleles even if another ALT required extra VCF padding."""
+    name = chrom.removeprefix("chr")
+    if name in ("M", "MT"):
+        chrom = "MT"
+    elif name in ("X", "Y") or name.isdigit():
+        chrom = name
+    ref, alt = ref.upper(), alt.upper()
+    while len(ref) > 1 and len(alt) > 1 and ref[-1] == alt[-1]:
+        ref, alt = ref[:-1], alt[:-1]
+    while len(ref) > 1 and len(alt) > 1 and ref[0] == alt[0]:
+        pos += 1
+        ref, alt = ref[1:], alt[1:]
+    return chrom, pos, ref, alt
+
+
+def load_hotspots(path: Path) -> set[Tuple[str, int, str, str]]:
+    keys = set()
+    with open_text_read(path) as source:
+        for line in source:
+            if line.startswith("#") or not line.strip():
+                continue
+            chrom, pos, _, ref, alts, _, status, _ = line.split("\t", 7)
+            if status not in (".", "PASS"):
+                continue
+            for alt in alts.split(","):
+                if alt != ref and alt and not set(alt.upper()) - set("ACGTN"):
+                    keys.add(hotspot_key(chrom, int(pos), ref, alt))
+    return keys
+
+
 def parse_info(info_str: str) -> Tuple[set[str], Dict[str, str]]:
     flags: set[str] = set()
     values: Dict[str, str] = {}
@@ -414,6 +445,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--tumor-sample", help="Tumor sample name override")
     parser.add_argument("--normal-sample", help="Normal sample name override")
+    parser.add_argument("--hotspot-vcf", type=Path, help="Same normalized VCF used for --alleles")
     parser.add_argument("--min-tlod", type=float, default=6.3, help="Minimum TLOD for weak_evidence (default: 6.3)")
     parser.add_argument(
         "--max-population-af",
@@ -512,6 +544,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    hotspots = load_hotspots(args.hotspot_vcf) if args.hotspot_vcf else None
+    hotspot_alt_count = 0
 
     max_popaf_threshold: Optional[float] = None
     if args.has_germline_resource:
@@ -535,6 +569,8 @@ def main() -> None:
         nonlocal filters_injected
         if filters_injected:
             return
+        if hotspots is not None:
+            fh.write('##INFO=<ID=HOTSPOT_ALT,Number=A,Type=Integer,Description="ALT matches the hotspot catalog (1=yes, 0=no), independent of read support">\n')
         if "PASS" not in existing_filter_ids:
             fh.write('##FILTER=<ID=PASS,Description="All filters passed">\n')
         for fname in enabled_filters:
@@ -546,6 +582,8 @@ def main() -> None:
     with open_text_read(args.input) as fin, open_text_write(args.output) as fout:
         for raw_line in fin:
             if raw_line.startswith("##"):
+                if hotspots is not None and raw_line.startswith("##INFO=<ID=HOTSPOT_ALT,"):
+                    continue
                 if raw_line.startswith("##FILTER=<ID="):
                     fid = raw_line[len("##FILTER=<ID=") :].split(",", 1)[0].split(">", 1)[0]
                     existing_filter_ids.add(fid)
@@ -585,6 +623,12 @@ def main() -> None:
             ref = fields[3]
             alts = fields[4].split(",")
             info_flags, info_vals = parse_info(fields[7])
+            if hotspots is not None:
+                hits = [int(hotspot_key(fields[0], int(fields[1]), ref, alt) in hotspots) for alt in alts]
+                hotspot_alt_count += sum(hits)
+                tokens = [v for v in fields[7].split(";") if v not in ("", ".") and not v.startswith("HOTSPOT_ALT=")]
+                tokens.append("HOTSPOT_ALT=" + ",".join(map(str, hits)))
+                fields[7] = ";".join(tokens)
             fmt = fields[8] if len(fields) > 8 else ""
             samples = fields[9:] if len(fields) > 9 else []
 
@@ -618,6 +662,7 @@ def main() -> None:
             "mode": args.mode,
             "has_germline_resource": args.has_germline_resource,
             "total_records": total_records,
+            "hotspot_alt_count": hotspot_alt_count if hotspots is not None else None,
             "pass_records": pass_records,
             "filtered_records": total_records - pass_records,
             "enabled_filters": enabled_filters,

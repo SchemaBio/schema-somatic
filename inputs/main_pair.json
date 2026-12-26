@@ -15,6 +15,7 @@
     "PairCancer.cache_dir": "/mnt/data/database/vep",
     "PairCancer.schema_bundle": "/mnt/data/database/schema_bundle",
     "PairCancer.bed": "/mnt/data/database/panel.bed",
+    "PairCancer.relaxed_snv_candidates": true,
     "PairCancer.germline_resource_vcf": null,
     "PairCancer.germline_resource_index": null,
     "PairCancer.pon_vcf": null,

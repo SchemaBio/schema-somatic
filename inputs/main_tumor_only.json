@@ -10,6 +10,7 @@
     "TumorOnlyCancer.cache_dir": "/mnt/data/database/vep",
     "TumorOnlyCancer.schema_bundle": "/mnt/data/database/schema_bundle",
     "TumorOnlyCancer.bed": "/mnt/data/database/panel.bed",
+    "TumorOnlyCancer.relaxed_snv_candidates": true,
     "TumorOnlyCancer.germline_resource_vcf": null,
     "TumorOnlyCancer.germline_resource_index": null,
     "TumorOnlyCancer.hotspot_vcf": null,

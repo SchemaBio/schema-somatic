@@ -109,10 +109,24 @@ miniwdl run main_tumor_only.wdl \
 - 两种模式均传入 `--allow-chr-aliases`。VCF 支持 `1`–`22`、`X`、`Y`、`MT` 与对应
   `chr1`–`chr22`、`chrX`、`chrY`、`chrM` 双向匹配。BED 和 BAM 仍需使用参考的染色体名。
 
+### 4. SNV 候选与热点标记
+
+配对与单样本模式默认开启 `relaxed_snv_candidates`。调用器使用
+`--initial-tumor-lod 1.0 --tumor-lod-to-emit 2.0 --genotype-germline-sites --genotype-pon-sites`，
+让更多低支持、疑似胚系和 PoN 候选进入复核。设为 `false` 可恢复调用器原参数。
+此开关不改变 BED、输入资源或软过滤阈值。调整激活范围可能改变局部组装，比较两次运行时应同时检查新增和消失的 ALT。
+
+指定热点库时，软过滤任务读取与 `--alleles` 相同的 VCF，逐 ALT 写入
+`INFO/HOTSPOT_ALT`（Number=A，1 表示命中，0 表示未命中）。匹配时兼容主染色体别名并去除共有的多余前后缀，
+自定义 InDel 库请先用相同参考进行左对齐。过滤摘要的 `hotspot_alt_count` 统计命中 ALT 数，未提供库时为 null。
+命中仅代表库中存在该等位基因。强制分型可产生无支持 reads 的记录，热点身份不改变 FILTER。
+ZhiJi 按 ALT 解析此字段，同时兼容历史位点级 `HOTSPOT` 和 `MSKCC_HOTSPOT` 标记。
+
 ## 运行镜像说明
 
-三个 `conf/runtime.*.json` 均将 `ProposeVariants` 固定为 `schemabio/propose_variants:v1.0.0-patch2`，
-以支持染色体别名和 `AF_joint`。热点预处理复用 `somatic` 镜像中的 Python、pysam 和 bcftools。
+三个 `conf/runtime.*.json` 中的 `ProposeVariants` 使用 `schemabio/propose_variants:latest`，
+需要支持染色体别名和 `AF_joint` 的版本（如 `v1.0.0-patch2`）。对照运行请核对镜像 ID。
+热点预处理复用 `somatic` 镜像中的 Python、pysam 和 bcftools。
 
 运行前请确认所需镜像已在本地存在或可从仓库拉取（其中 `schemabio/loligo:latest` 需自行构建）。
 

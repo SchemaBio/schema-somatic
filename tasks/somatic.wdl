@@ -223,6 +223,7 @@ task FilterSomaticVcf {
         File vcf
         File filter_script
         Boolean is_paired
+        File? hotspot_vcf
         Boolean has_germline_resource
         String? tumor_sample_name
         String? normal_sample_name
@@ -269,6 +270,11 @@ task FilterSomaticVcf {
 
         if [ "~{if has_germline_resource then "true" else "false"}" = "true" ]; then
             args+=(--has-germline-resource)
+        fi
+
+        hotspot_file="~{select_first([hotspot_vcf, ""])}"
+        if [ -n "$hotspot_file" ]; then
+            args+=(--hotspot-vcf "$hotspot_file")
         fi
 
         tumor_sm="~{select_first([tumor_sample_name, ""])}"

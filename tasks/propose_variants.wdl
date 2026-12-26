@@ -58,6 +58,7 @@ task ProposeVariantsSingle {
         File? hotspot_vcf
         File? hotspot_index
         Int max_reads_per_alignment_start = 0
+        Boolean relaxed_snv_candidates = true
         TaskRuntime runtime_cfg
     }
 
@@ -75,6 +76,11 @@ task ProposeVariantsSingle {
             --max-reads-per-alignment-start ~{max_reads_per_alignment_start}
             --threads ~{runtime_cfg.cpu}
         )
+
+        if [ "~{relaxed_snv_candidates}" = "true" ]; then
+            args+=(--initial-tumor-lod 1.0 --tumor-lod-to-emit 2.0
+                   --genotype-germline-sites --genotype-pon-sites)
+        fi
 
         bed_file="~{select_first([bed, ""])}"
         if [ -n "$bed_file" ]; then
@@ -162,6 +168,7 @@ task ProposeVariantsPair {
         File? hotspot_vcf
         File? hotspot_index
         Int max_reads_per_alignment_start = 0
+        Boolean relaxed_snv_candidates = true
         TaskRuntime runtime_cfg
     }
 
@@ -182,6 +189,11 @@ task ProposeVariantsPair {
             --max-reads-per-alignment-start ~{max_reads_per_alignment_start}
             --threads ~{runtime_cfg.cpu}
         )
+
+        if [ "~{relaxed_snv_candidates}" = "true" ]; then
+            args+=(--initial-tumor-lod 1.0 --tumor-lod-to-emit 2.0
+                   --genotype-germline-sites --genotype-pon-sites)
+        fi
 
         bed_file="~{select_first([bed, ""])}"
         if [ -n "$bed_file" ]; then

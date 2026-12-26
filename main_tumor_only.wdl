@@ -54,6 +54,7 @@ workflow TumorOnlyCancer {
         Directory schema_bundle
         File? bed
         Boolean use_hg19_snv_resources = true
+        Boolean relaxed_snv_candidates = true
         File? germline_resource_vcf
         File? germline_resource_index
         File? hotspot_vcf
@@ -136,6 +137,7 @@ workflow TumorOnlyCancer {
         filter_script = snv_filter_script,
         hotspot_script = hotspot_script,
         use_hg19_snv_resources = use_hg19_snv_resources,
+        relaxed_snv_candidates = relaxed_snv_candidates,
         runtime_config = runtime_config
     }
 
