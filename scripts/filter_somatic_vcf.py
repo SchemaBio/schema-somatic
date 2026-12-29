@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Apply GATK FilterMutectCalls-aligned FILTER tags to propose_variants VCF output.
+"""Subset relaxed Solvus candidates with --mode solvus-single, retaining original FILTER.
+For single and pair, apply GATK FilterMutectCalls-aligned FILTER tags to propose_variants VCF output.
 
 Uses only annotations actually emitted by Permutect/propose_variants v1.0.0:
   INFO:   DP, ECNTH, NALOD, NLOD, OTHERAF, PON, POPAF, RPA, RU, STR, TLOD
@@ -27,8 +28,10 @@ import gzip
 import json
 import math
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, List, Optional, TextIO, Tuple
+from tempfile import TemporaryDirectory
+from typing import Dict, Iterator, List, Optional, TextIO, Tuple
 
 
 FILTER_DESCRIPTIONS: Dict[str, str] = {
@@ -431,13 +434,95 @@ def evaluate_record(
     return filters
 
 
+@contextmanager
+def atomic_vcf_output(path: Path) -> Iterator[TextIO]:
+    """Publish a VCF only after all records have been validated and written."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / path.name
+        with open_text_write(staged) as output:
+            yield output
+        staged.replace(path)
+
+
+def filter_solvus(args: argparse.Namespace, hotspots: set[Tuple[str, int, str, str]]) -> None:
+    """Subset relaxed tumor-only calls without reclassifying their somatic status."""
+    if args.min_alt_reads < 0 or not 0 <= args.min_allele_fraction <= 1:
+        raise ValueError("Expected nonnegative ALT depth and VAF in [0,1]")
+    paths = [p.resolve() for p in (args.input, args.output, args.summary, args.hotspot_vcf) if p]
+    if len(paths) != len(set(paths)):
+        raise ValueError("Input, output, hotspots and summary must be distinct")
+    counts: Counter = Counter()
+    labels: Counter = Counter()
+    header = False
+    with open_text_read(args.input) as src, atomic_vcf_output(args.output) as dst:
+        for line in src:
+            if line.startswith("#"):
+                if line.startswith("##INFO=<ID=SB_REVIEW,"):
+                    raise ValueError("Expected unprocessed Solvus VCF without SB_REVIEW")
+                if line.startswith("#CHROM\t"):
+                    if header:
+                        raise ValueError("Duplicate VCF column header")
+                    header = True
+                    dst.write('##INFO=<ID=SB_REVIEW,Number=1,Type=String,Description="Review tier only, not somatic status: primary or reserve">\n')
+                    dst.write(f"##schema_solvus_min_ad={args.min_alt_reads}\n")
+                    dst.write(f"##schema_solvus_min_vaf={args.min_allele_fraction}\n")
+                dst.write(line)
+                continue
+            if not header:
+                raise ValueError("Missing VCF column header")
+            chrom, pos, _, ref, alt, _, label, raw = line.rstrip().split("\t")
+            flags, info = parse_info(raw)
+            if "," in alt or int(info["NDP"]) != 0 or "SB_REVIEW" in info or "SB_REVIEW" in flags:
+                raise ValueError(f"Expected unprocessed biallelic tumor-only Solvus at {chrom}:{pos}")
+            _, ad = map(int, info["AD"].split(","))
+            af = float(info["VAF"])
+            if not 0 <= af <= 1 or ad < 0:
+                raise ValueError(f"Invalid AD/VAF at {chrom}:{pos}")
+            counts["input"] += 1
+            if label == "PASS":
+                reason = "caller_pass"
+            elif hotspots and hotspot_key(chrom, int(pos), ref, alt) in hotspots:
+                reason = "hotspot"
+            elif int(info["DUPLEX"]) > 0:
+                reason = "duplex"
+            elif ad < args.min_alt_reads:
+                counts["below_ad"] += 1
+                continue
+            elif af < args.min_allele_fraction:
+                counts["below_vaf"] += 1
+                continue
+            else:
+                reason = "depth_vaf"
+            # Orientation is a ranking signal only. Retain one-sided low AF calls.
+            balanced = min(int(info["F1R2"]), int(info["F2R1"]),
+                           *map(int, info["STRAND"].split(","))) >= 2
+            tier = "primary" if reason != "depth_vaf" or (balanced and af >= 0.01) else "reserve"
+            counts[reason] += 1
+            counts[tier] += 1
+            counts["kept"] += 1
+            labels[label] += 1
+            dst.write(line.rstrip() + f";SB_REVIEW={tier}\n")
+        if not header:
+            raise ValueError("Missing VCF column header")
+    if args.summary:
+        args.summary.parent.mkdir(parents=True, exist_ok=True)
+        summary_data = {
+            "counts": counts,
+            "original_filters": labels,
+            "min_alt_reads": args.min_alt_reads,
+            "min_vaf": args.min_allele_fraction,
+        }
+        args.summary.write_text(json.dumps(summary_data, indent=2) + "\n", encoding="utf-8")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Assign GATK FilterMutectCalls-aligned FILTER tags to propose_variants VCF."
+        description="Filter propose_variants or subset relaxed Solvus tumor-only candidates (use --min-allele-fraction 0.005 for high recall)."
     )
     parser.add_argument("-i", "--input", required=True, type=Path, help="Input VCF (.vcf/.vcf.gz/.vcf.bgz)")
     parser.add_argument("-o", "--output", required=True, type=Path, help="Output VCF (.vcf/.vcf.gz)")
-    parser.add_argument("--mode", required=True, choices=["single", "pair"], help="Calling mode")
+    parser.add_argument("--mode", required=True, choices=["single", "pair", "solvus-single"], help="Calling mode")
     parser.add_argument(
         "--has-germline-resource",
         action="store_true",
@@ -486,8 +571,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--min-allele-fraction",
         type=float,
-        default=0.01,
-        help="Minimum tumor VAF for low_allele_frac (default: 0.01; 0.0 disables)",
+        default=None,
+        help="Minimum VAF (solvus-single: 0.005, otherwise 0.01; 0 disables)",
     )
     parser.add_argument(
         "--min-strand-reads",
@@ -537,6 +622,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=0.01,
         help="Binomial survival p-value threshold for slippage filter (default: 0.01)",
     )
+    parser.add_argument("--min-alt-reads", type=int, default=5, help="Solvus only, minimum ALT depth")
     parser.add_argument("--summary", type=Path, help="Optional JSON summary output path")
     return parser
 
@@ -544,7 +630,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    if args.min_allele_fraction is None:
+        args.min_allele_fraction = 0.005 if args.mode == "solvus-single" else 0.01
     hotspots = load_hotspots(args.hotspot_vcf) if args.hotspot_vcf else None
+    if args.mode == "solvus-single":
+        filter_solvus(args, hotspots or set())
+        return
     hotspot_alt_count = 0
 
     max_popaf_threshold: Optional[float] = None
