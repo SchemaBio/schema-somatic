@@ -95,12 +95,12 @@ miniwdl run main_tumor_only.wdl \
 | 文件 | 用途 |
 | --- | --- |
 | `hg19_gnomad.v4.1.filtered.vcf.gz` | 直接作为 `--germline-resource`。优先使用头部声明的 `INFO/AF`，未声明时使用 `INFO/AF_joint`。下游启用 `germline` 过滤标签。 |
-| `hg19_mskcc_hotspot.v2.vcf.gz` | 用参考 FASTA 为 MAF 风格的插入、缺失补锚点，校验 REF，排序、左对齐并去重后作为 `--alleles` 强制分型。 |
+| `hg19_mskcc_hotspot.v2.vcf.gz` | 用参考 FASTA 为 MAF 风格的插入、缺失补锚点，校验 REF，排序、左对齐并去重后用于软过滤阶段的热点注释。 |
 
 热点处理采用 [MSKCC 的 MAF 坐标约定](https://github.com/mskcc/vcf2maf/blob/main/maf2vcf.pl)，
 忽略未通过过滤的记录，并在任务日志中统计非法或与参考不符的记录。指定 BED 时，
 预处理按每个区间两侧各 100 bp 取热点，调用范围仍由原 BED 决定。未提供 BED 时处理全库。
-该库含大量位点，强制分型会增加候选数和运行时间。原始数据库文件保持不变。
+原始数据库文件保持不变。
 
 - `germline_resource_vcf` / `germline_resource_index` 和 `hotspot_vcf` / `hotspot_index` 可分别覆盖默认资源，
   每组必须成对提供。手动传入同名的 MSKCC 原始文件也会执行上述转换，其他自定义热点需为标准 VCF。
@@ -116,10 +116,11 @@ miniwdl run main_tumor_only.wdl \
 让更多低支持、疑似胚系和 PoN 候选进入复核。设为 `false` 可恢复调用器原参数。
 此开关不改变 BED、输入资源或软过滤阈值。调整激活范围可能改变局部组装，比较两次运行时应同时检查新增和消失的 ALT。
 
-指定热点库时，软过滤任务读取与 `--alleles` 相同的 VCF，逐 ALT 写入
+配对和单样本模式下，`propose_variants` 均不再按热点库强制分型。仅靠强制分型检出的位点可能不再出现在候选 VCF 中。
+启用默认热点库或指定自定义热点库时，软过滤任务对已有候选逐 ALT 写入
 `INFO/HOTSPOT_ALT`（Number=A，1 表示命中，0 表示未命中）。匹配时兼容主染色体别名并去除共有的多余前后缀，
 自定义 InDel 库请先用相同参考进行左对齐。过滤摘要的 `hotspot_alt_count` 统计命中 ALT 数，未提供库时为 null。
-命中仅代表库中存在该等位基因。强制分型可产生无支持 reads 的记录，热点身份不改变 FILTER。
+命中仅代表库中存在该等位基因，热点身份不改变 FILTER。
 ZhiJi 按 ALT 解析此字段，同时兼容历史位点级 `HOTSPOT` 和 `MSKCC_HOTSPOT` 标记。
 
 ## 运行镜像说明

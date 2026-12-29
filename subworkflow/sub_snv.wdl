@@ -37,7 +37,7 @@ workflow SubSNV {
     Map[String, TaskRuntime] runtime_map = read_json(runtime_config)
     String ref_fasta_name = basename(fasta)
     Boolean is_paired = defined(normal_bam) || defined(normal_bai)
-    # 显式输入优先。只传 VCF 或只传索引仍由调用任务报错，不能混搭默认文件。
+    # 显式输入优先，VCF 和索引不能和默认文件混搭。
     Boolean use_bundle = assembly == "GRCh37" && use_hg19_snv_resources
     String gnomad_name = "hg19_gnomad.v4.1.filtered.vcf.gz"
     Boolean bundle_gnomad = use_bundle && !defined(germline_resource_vcf) && !defined(germline_resource_index)
@@ -45,25 +45,25 @@ workflow SubSNV {
     File? gnomad_input = if bundle_gnomad then join_paths(schema_bundle, gnomad_name) else germline_resource_vcf
     File? gnomad_index_input = if bundle_gnomad then join_paths(schema_bundle, "~{gnomad_name}.tbi") else germline_resource_index
 
+    # 热点库只用于软过滤注释。显式指定任一文件时，要求同时提供 VCF 和索引。
     String hotspot_name = "hg19_mskcc_hotspot.v2.vcf.gz"
-    Boolean bundle_hotspot = use_bundle && !defined(hotspot_vcf) && !defined(hotspot_index)
-    Boolean raw_hotspot = if defined(hotspot_vcf) && defined(hotspot_index)
-        then basename(select_first([hotspot_vcf])) == hotspot_name else false
-    if (bundle_hotspot || raw_hotspot) {
-        File source_vcf = if bundle_hotspot then join_paths(schema_bundle, hotspot_name) else select_first([hotspot_vcf])
-        File source_index = if bundle_hotspot then join_paths(schema_bundle, "~{hotspot_name}.tbi") else select_first([hotspot_index])
-        call PROPOSE.PrepareMskccHotspots as PrepareHotspots {
-            vcf = source_vcf,
-            vcf_index = source_index,
-            hotspot_script = hotspot_script,
-            bed = bed,
-            ref_dir = ref_dir,
-            fasta = ref_fasta_name,
-            runtime_cfg = runtime_map["somatic"]
+    Boolean custom_hotspot = defined(hotspot_vcf) || defined(hotspot_index)
+    if (use_bundle || custom_hotspot) {
+        File source_vcf = if custom_hotspot then select_first([hotspot_vcf]) else join_paths(schema_bundle, hotspot_name)
+        File source_index = if custom_hotspot then select_first([hotspot_index]) else join_paths(schema_bundle, "~{hotspot_name}.tbi")
+        if (basename(source_vcf) == hotspot_name) {
+            call PROPOSE.PrepareMskccHotspots as PrepareHotspots {
+                vcf = source_vcf,
+                vcf_index = source_index,
+                hotspot_script = hotspot_script,
+                bed = bed,
+                ref_dir = ref_dir,
+                fasta = ref_fasta_name,
+                runtime_cfg = runtime_map["somatic"]
+            }
         }
     }
-    File? hotspot_input = if defined(PrepareHotspots.prepared) then PrepareHotspots.prepared else hotspot_vcf
-    File? hotspot_index_input = if defined(PrepareHotspots.prepared_index) then PrepareHotspots.prepared_index else hotspot_index
+    File? hotspot_input = if defined(PrepareHotspots.prepared) then PrepareHotspots.prepared else source_vcf
     Boolean has_germline_resource = defined(gnomad_input)
 
     TaskRuntime filter_rt = if contains_key(runtime_map, "FilterSomaticVcf") then runtime_map["FilterSomaticVcf"] else runtime_map["somatic"]
@@ -82,8 +82,6 @@ workflow SubSNV {
             germline_resource_index = gnomad_index_input,
             pon_vcf = pon_vcf,
             pon_index = pon_index,
-            hotspot_vcf = hotspot_input,
-            hotspot_index = hotspot_index_input,
             max_reads_per_alignment_start = max_reads_per_alignment_start,
             relaxed_snv_candidates = relaxed_snv_candidates,
             runtime_cfg = runtime_map["ProposeVariants"]
@@ -101,8 +99,6 @@ workflow SubSNV {
             ref_dir = ref_dir,
             germline_resource_vcf = gnomad_input,
             germline_resource_index = gnomad_index_input,
-            hotspot_vcf = hotspot_input,
-            hotspot_index = hotspot_index_input,
             max_reads_per_alignment_start = max_reads_per_alignment_start,
             relaxed_snv_candidates = relaxed_snv_candidates,
             runtime_cfg = runtime_map["ProposeVariants"]

@@ -55,8 +55,6 @@ task ProposeVariantsSingle {
         File? germline_resource_index
         File? pon_vcf
         File? pon_index
-        File? hotspot_vcf
-        File? hotspot_index
         Int max_reads_per_alignment_start = 0
         Boolean relaxed_snv_candidates = true
         TaskRuntime runtime_cfg
@@ -119,22 +117,6 @@ task ProposeVariantsSingle {
             args+=(--panel-of-normals pon.vcf.gz)
         fi
 
-        hotspot_file="~{select_first([hotspot_vcf, ""])}"
-        hotspot_idx="~{select_first([hotspot_index, ""])}"
-        if [ -n "$hotspot_file" ] || [ -n "$hotspot_idx" ]; then
-            if [ -z "$hotspot_file" ] || [ -z "$hotspot_idx" ]; then
-                echo "[ERROR] hotspot_vcf and hotspot_index must be provided together." >&2
-                exit 1
-            fi
-            case "$hotspot_idx" in
-                *.csi) h_ext=".csi" ;;
-                *) h_ext=".tbi" ;;
-            esac
-            ln -s "$hotspot_file" alleles.vcf.gz
-            ln -s "$hotspot_idx" "alleles.vcf.gz${h_ext}"
-            args+=(--alleles alleles.vcf.gz)
-        fi
-
         propose_variants "${args[@]}"
     >>>
 
@@ -165,8 +147,6 @@ task ProposeVariantsPair {
         File? germline_resource_index
         File? pon_vcf
         File? pon_index
-        File? hotspot_vcf
-        File? hotspot_index
         Int max_reads_per_alignment_start = 0
         Boolean relaxed_snv_candidates = true
         TaskRuntime runtime_cfg
@@ -230,22 +210,6 @@ task ProposeVariantsPair {
             ln -s "$pon_file" pon.vcf.gz
             ln -s "$pon_idx" "pon.vcf.gz${p_ext}"
             args+=(--panel-of-normals pon.vcf.gz)
-        fi
-
-        hotspot_file="~{select_first([hotspot_vcf, ""])}"
-        hotspot_idx="~{select_first([hotspot_index, ""])}"
-        if [ -n "$hotspot_file" ] || [ -n "$hotspot_idx" ]; then
-            if [ -z "$hotspot_file" ] || [ -z "$hotspot_idx" ]; then
-                echo "[ERROR] hotspot_vcf and hotspot_index must be provided together." >&2
-                exit 1
-            fi
-            case "$hotspot_idx" in
-                *.csi) h_ext=".csi" ;;
-                *) h_ext=".tbi" ;;
-            esac
-            ln -s "$hotspot_file" alleles.vcf.gz
-            ln -s "$hotspot_idx" "alleles.vcf.gz${h_ext}"
-            args+=(--alleles alleles.vcf.gz)
         fi
 
         propose_variants "${args[@]}"

@@ -445,7 +445,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--tumor-sample", help="Tumor sample name override")
     parser.add_argument("--normal-sample", help="Normal sample name override")
-    parser.add_argument("--hotspot-vcf", type=Path, help="Same normalized VCF used for --alleles")
+    parser.add_argument("--hotspot-vcf", type=Path, help="Normalized hotspot VCF for annotating called alleles with INFO/HOTSPOT_ALT")
     parser.add_argument("--min-tlod", type=float, default=6.3, help="Minimum TLOD for weak_evidence (default: 6.3)")
     parser.add_argument(
         "--max-population-af",
